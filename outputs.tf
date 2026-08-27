@@ -150,7 +150,7 @@ output "linux_public_ips" {
 }
 
 output "sles_instance_ids" {
-  description = "Map of logical name => SLES instance ID (empty when enable_sles_compute is false)."
+  description = "Map of logical name (sles15-1, sles16-1, ...) => SLES instance ID (empty when enable_sles_compute is false)."
   value       = var.enable_sles_compute ? module.compute_sles[0].instance_ids : {}
 }
 
@@ -159,9 +159,24 @@ output "sles_private_ips" {
   value       = var.enable_sles_compute ? module.compute_sles[0].private_ips : {}
 }
 
-output "sles_ami_id" {
-  description = "AMI actually used for the SLES pool (pinned or discovered). Null when disabled."
-  value       = var.enable_sles_compute ? module.compute_sles[0].ami_id : null
+output "sles_ami_ids" {
+  description = "Map of pool (sles15/sles16) => AMI actually used. Only deployed releases appear."
+  value       = var.enable_sles_compute ? module.compute_sles[0].ami_ids : {}
+}
+
+output "rhel_instance_ids" {
+  description = "Map of logical name (rhel8-1, rhel9-1, ...) => RHEL instance ID (empty when enable_rhel_compute is false)."
+  value       = var.enable_rhel_compute ? module.compute_rhel[0].instance_ids : {}
+}
+
+output "rhel_private_ips" {
+  description = "Map of logical name => RHEL private IP (empty when disabled)."
+  value       = var.enable_rhel_compute ? module.compute_rhel[0].private_ips : {}
+}
+
+output "rhel_ami_ids" {
+  description = "Map of pool (rhel8/rhel9/rhel10) => AMI actually used. Only deployed versions appear."
+  value       = var.enable_rhel_compute ? module.compute_rhel[0].ami_ids : {}
 }
 
 output "windows_instance_ids" {
@@ -186,7 +201,8 @@ output "all_host_private_ips" {
     var.enable_linux_bastion ? { bastion = local.linux_bastion_private_ip } : {},
     var.enable_windows_bastion ? { winbastion = module.bastion_windows[0].private_ip } : {},
     { for k, v in module.compute_linux.private_ips : "linux-${k}" => v },
-    var.enable_sles_compute ? { for k, v in module.compute_sles[0].private_ips : "sles-${k}" => v } : {},
+    var.enable_sles_compute ? module.compute_sles[0].private_ips : {},
+    var.enable_rhel_compute ? module.compute_rhel[0].private_ips : {},
     { for k, v in module.compute_windows.private_ips : "win-${k}" => v },
   )
 }

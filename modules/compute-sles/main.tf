@@ -2,41 +2,105 @@ locals {
   sfx      = var.suffix == "" ? "" : "-${var.suffix}"
   az_count = length(var.subnet_ids)
 
-  # One instance per role entry, round-robining across AZ subnets: server i lands
-  # in subnet_ids[i % az_count]. The lowercase role value becomes the Role tag and
-  # therefore the role_<value> Ansible inventory group.
-  instances = {
-    for idx, role in var.sles_server_roles : tostring(idx + 1) => {
-      subnet_index = idx % local.az_count
-      role         = role
+  # One pool per SLES major release. A pool with an EMPTY role list is simply not
+  # deployed, so an operator can run SLES 15 only, 16 only, or both side by side.
+  #
+  # NOTE THE NAMING SCHEMES DIFFER: SLES 15 uses service packs
+  # ("suse-sles-15-sp7-..."), SLES 16 uses a point release
+  # ("suse-sles-16-0-..."). That is why the name filter is per-pool rather than
+  # derived from the major version.
+  pools = {
+    sles15 = {
+      major       = "15"
+      roles       = var.sles15_server_roles
+      ami_id      = var.sles15_ami_id
+      name_filter = var.sles15_ami_name_filter
+    }
+    sles16 = {
+      major       = "16"
+      roles       = var.sles16_server_roles
+      ami_id      = var.sles16_ami_id
+      name_filter = var.sles16_ami_name_filter
     }
   }
 
-  # AMI resolution: an explicit ID always wins; otherwise fall back to the
-  # newest SUSE-published image matching the name filter.
-  ami_id = var.sles_ami_id != "" ? var.sles_ami_id : data.aws_ami.sles[0].id
+  # Pools that will actually produce instances.
+  active_pools = { for k, v in local.pools : k => v if length(v.roles) > 0 }
+
+  # Pools that need an AMI lookup (active, and no explicit ID pinned).
+  lookup_pools = { for k, v in local.active_pools : k => v if v.ami_id == "" }
+
+  # Expand each active pool into one instance per role entry, round-robining the
+  # list index across the AZ subnets: server i of a pool lands in
+  # subnet_ids[i % az_count]. Keys are "<pool>-<n>", e.g. "sles16-1".
+  pool_maps = [
+    for pool, cfg in local.active_pools : {
+      for idx, role in cfg.roles : "${pool}-${idx + 1}" => {
+        pool         = pool
+        major        = cfg.major
+        role         = role
+        subnet_index = idx % local.az_count
+      }
+    }
+  ]
+
+  # Guard the splat: merge() requires at least one argument, and pool_maps is an
+  # EMPTY list when both role lists are empty (reachable: enable_sles_compute =
+  # true with sles15/sles16 both unset). Without this guard `merge()` fails at
+  # plan time with "Not enough function arguments".
+  instances = length(local.pool_maps) > 0 ? merge(local.pool_maps...) : {}
+
+  # Resolved AMI per pool: explicit ID wins, else the discovered image.
+  pool_ami_ids = {
+    for k, v in local.active_pools :
+    k => v.ami_id != "" ? v.ami_id : data.aws_ami.sles[k].id
+  }
 }
 
 # SLES has no AWS-published SSM public parameter (unlike Amazon Linux and Ubuntu,
 # which resolve via /aws/service/...). SUSE publishes AMIs directly, so look up
-# the newest matching image by owner + name pattern instead.
+# the newest matching image per major release by owner + name pattern.
 #
-# The lookup is skipped entirely when var.sles_ami_id is set, so a pinned AMI
+# The lookup is skipped for any pool with an explicit *_ami_id, so a pinned AMI
 # costs no API call and cannot drift.
 #
-# VERIFY BEFORE FIRST USE: owner account and name pattern vary by SUSE release
-# and occasionally by region. Confirm with:
+# VERIFIED (eu-west-3): owner 013907871322 is correct, and SUSE publishes the
+# SAME four x86_64 variants for both releases. The default filters select the
+# general-purpose image and exclude the rest:
+#
+#   suse-sles-15-sp7-vYYYYMMDD-hvm-ssd-x86_64             <- SELECTED (PAYG)
+#   suse-sles-15-sp7-vYYYYMMDD-ecs-hvm-ssd-x86_64         excluded (ECS-optimised)
+#   suse-sles-15-sp7-chost-byos-vYYYYMMDD-hvm-ssd-x86_64  excluded (container host, BYOS)
+#   suse-sles-15-sp7-sapcal-vYYYYMMDD-hvm-ssd-x86_64      excluded (SAP appliance)
+#
+#   suse-sles-16-0-vYYYYMMDD-hvm-ssd-x86_64               <- SELECTED (PAYG)
+#   suse-sles-16-0-vYYYYMMDD-ecs-hvm-ssd-x86_64           excluded
+#   suse-sles-16-0-chost-byos-vYYYYMMDD-hvm-ssd-x86_64    excluded
+#   suse-sles-16-0-sapcal-vYYYYMMDD-hvm-ssd-x86_64        excluded
+#
+# The '????????' in each filter is load-bearing: it matches the 8-digit date and
+# nothing else. A plain '*' would ALSO match the "-ecs-" variant (the wildcard
+# spans the extra token), and most_recent would then silently pick whichever was
+# published last — a wrong image rather than a loud failure.
+#
+# Excluding BYOS is functional, not cosmetic: a BYOS image has no package
+# repositories until registered with SUSEConnect, so baseline, sles-apache2 and
+# sles-mariadb would all fail on an unregistered host.
+#
+# Re-enumerate the variants after a new release with:
 #   aws ec2 describe-images --owners 013907871322 --region <region> \
-#     --filters 'Name=name,Values=suse-sles-15-sp7-*' \
-#     --query 'reverse(sort_by(Images,&CreationDate))[:5].[Name,ImageId]' --output table
+#     --filters 'Name=name,Values=suse-sles-16-*x86_64' \
+#     --query 'Images[].Name' --output text | tr '\t' '\n' \
+#     | sed -E 's/-v[0-9]{8}-/-vDATE-/' | sort -u
 data "aws_ami" "sles" {
-  count       = var.sles_ami_id == "" ? 1 : 0
+  for_each = local.lookup_pools
+
   most_recent = true
   owners      = var.sles_ami_owners
 
   filter {
     name   = "name"
-    values = [var.sles_ami_name_filter]
+    values = [each.value.name_filter]
   }
   filter {
     name   = "virtualization-type"
@@ -53,8 +117,8 @@ data "aws_ami" "sles" {
 }
 
 # SLES workloads: all inbound from the VPC, all outbound. Mirrors the
-# compute-linux / compute-windows posture — non-VPC inbound is dropped by the
-# default deny, and the bastions keep their own admin-CIDR-locked SGs.
+# compute-linux / compute-rhel / compute-windows posture — non-VPC inbound is
+# dropped by the default deny, and the bastions keep their own locked-down SGs.
 resource "aws_security_group" "sles" {
   name        = "${var.name_prefix}-sles-sg${local.sfx}"
   description = "SLES workloads: all inbound from the VPC, all outbound"
@@ -82,7 +146,7 @@ resource "aws_security_group" "sles" {
 resource "aws_instance" "sles" {
   for_each = local.instances
 
-  ami                    = local.ami_id
+  ami                    = local.pool_ami_ids[each.value.pool]
   instance_type          = var.instance_type
   subnet_id              = var.subnet_ids[each.value.subnet_index]
   key_name               = var.key_name
@@ -101,11 +165,11 @@ resource "aws_instance" "sles" {
     volume_type = "gp3"
     encrypted   = true
     kms_key_id  = var.kms_key_id
-    tags        = merge(var.tags, { Name = "${var.name_prefix}-sles-${each.key}-root${local.sfx}" })
+    tags        = merge(var.tags, { Name = "${var.name_prefix}-${each.key}-root${local.sfx}" })
   }
 
   # First-boot: best-effort SSM agent enable. SUSE images do not always ship the
-  # agent, so every form is tried and the whole line is `|| true` — a missing
+  # agent, so every form is tried and the whole line ends `|| true` — a missing
   # agent must not fail cloud-init and leave the host unconfigured.
   user_data = <<-EOT
     #cloud-config
@@ -113,13 +177,17 @@ resource "aws_instance" "sles" {
       - systemctl enable --now amazon-ssm-agent 2>/dev/null || zypper --non-interactive install -y amazon-ssm-agent 2>/dev/null && systemctl enable --now amazon-ssm-agent 2>/dev/null || true
   EOT
 
-  # OS=linux puts these hosts in the os_linux group (SSH + become settings);
-  # Distro=sles selects inventory/group_vars/distro_sles.yml (login user, zypper
-  # package set); Role drives which playbooks target the host.
+  # OS=linux puts these hosts in os_linux (SSH + become settings).
+  # Distro=sles selects inventory/group_vars/distro_sles.yml — ONE group for both
+  # releases, because zypper / apache2 / mariadb / samba behave the same on 15
+  # and 16.
+  # OSVersion carries the major release so a specific one can still be targeted
+  # via the osver_<major> inventory group (e.g. --limit 'role_web:&osver_16').
   tags = merge(var.tags, {
-    Name   = "${var.name_prefix}-sles-${each.key}${local.sfx}"
-    OS     = "linux"
-    Distro = "sles"
-    Role   = each.value.role
+    Name      = "${var.name_prefix}-${each.key}${local.sfx}"
+    OS        = "linux"
+    Distro    = "sles"
+    OSVersion = each.value.major
+    Role      = each.value.role
   })
 }

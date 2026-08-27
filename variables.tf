@@ -254,17 +254,32 @@ variable "enable_sles_compute" {
   default     = false
 }
 
-variable "sles_server_roles" {
-  description = "One entry per SLES server (list length = count, 2-10). Lowercase role -> Role tag / role_<value> group. Allowed: db, web, fileshare, client. Only used when enable_sles_compute is true."
+variable "sles15_server_roles" {
+  description = "One entry per SLES 15 SP7 server. Empty = not deployed; otherwise 2-10 entries. Allowed: db, web, fileshare, client."
   type        = list(string)
   default     = ["db", "web"]
 
   validation {
-    condition     = length(var.sles_server_roles) >= 2 && length(var.sles_server_roles) <= 10
-    error_message = "Provide between 2 and 10 sles_server_roles."
+    condition     = length(var.sles15_server_roles) == 0 || (length(var.sles15_server_roles) >= 2 && length(var.sles15_server_roles) <= 10)
+    error_message = "sles15_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
   }
   validation {
-    condition     = alltrue([for r in var.sles_server_roles : contains(["db", "web", "fileshare", "client"], r)])
+    condition     = alltrue([for r in var.sles15_server_roles : contains(["db", "web", "fileshare", "client"], r)])
+    error_message = "Allowed SLES roles are: db, web, fileshare, client."
+  }
+}
+
+variable "sles16_server_roles" {
+  description = "One entry per SLES 16 server. Empty = not deployed; otherwise 2-10 entries. Allowed: db, web, fileshare, client."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = length(var.sles16_server_roles) == 0 || (length(var.sles16_server_roles) >= 2 && length(var.sles16_server_roles) <= 10)
+    error_message = "sles16_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
+  }
+  validation {
+    condition     = alltrue([for r in var.sles16_server_roles : contains(["db", "web", "fileshare", "client"], r)])
     error_message = "Allowed SLES roles are: db, web, fileshare, client."
   }
 }
@@ -275,22 +290,143 @@ variable "sles_instance_type" {
   default     = "t3.medium"
 }
 
-variable "sles_ami_id" {
-  description = "Explicit SLES AMI ID. When set it is used verbatim and the owner/name lookup is skipped. Empty auto-discovers the newest SUSE-published image."
-  type        = string
-  default     = ""
-}
-
 variable "sles_ami_owners" {
-  description = "AWS account IDs publishing the SLES AMIs (SUSE's public-cloud account by default). Verify for your region."
+  description = "AWS account IDs publishing the SLES AMIs. VERIFIED: 013907871322 (SUSE public cloud) for both releases in eu-west-3."
   type        = list(string)
   default     = ["013907871322"]
 }
 
-variable "sles_ami_name_filter" {
-  description = "Name glob used to discover the SLES AMI when sles_ami_id is empty."
+variable "sles15_ami_id" {
+  description = "Explicit SLES 15 AMI ID. When set the owner/name lookup is skipped for that pool."
   type        = string
-  default     = "suse-sles-15-sp7-v*-hvm-ssd-x86_64"
+  default     = ""
+}
+
+variable "sles16_ami_id" {
+  description = "Explicit SLES 16 AMI ID. When set the owner/name lookup is skipped for that pool."
+  type        = string
+  default     = ""
+}
+
+variable "sles15_ami_name_filter" {
+  description = "Name glob for the SLES 15 SP7 AMI. VERIFIED for eu-west-3: selects the general-purpose PAYG image. The '????????' matches the 8-digit date exactly and must NOT become '*' — that would also match the '-ecs-' variant."
+  type        = string
+  default     = "suse-sles-15-sp7-v????????-hvm-ssd-x86_64"
+}
+
+variable "sles16_ami_name_filter" {
+  description = "Name glob for the SLES 16 AMI. VERIFIED for eu-west-3. Note SLES 16 uses a point release ('16-0') where 15 uses a service pack ('15-sp7')."
+  type        = string
+  default     = "suse-sles-16-0-v????????-hvm-ssd-x86_64"
+}
+
+#############################
+# RHEL compute (optional; disabled by default)
+#############################
+# Supports RHEL 8, 9 and 10 side by side. Each major version has its own role
+# list; an EMPTY list means that version is not deployed, so you can run any
+# combination (9 only, 8+10, all three, ...). All majors share one security group
+# and one Ansible group (distro_rhel) because dnf/httpd/mariadb/samba behave the
+# same across them; the OSVersion tag still allows per-release targeting via the
+# osver_<major> inventory group.
+
+variable "enable_rhel_compute" {
+  description = "Deploy the RHEL server pools. Default false so existing deployments do not gain RHEL hosts on the next apply."
+  type        = bool
+  default     = false
+}
+
+variable "rhel8_server_roles" {
+  description = "One entry per RHEL 8 server. Empty = not deployed; otherwise 2-10 entries. Allowed: db, web, fileshare, client."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = length(var.rhel8_server_roles) == 0 || (length(var.rhel8_server_roles) >= 2 && length(var.rhel8_server_roles) <= 10)
+    error_message = "rhel8_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
+  }
+  validation {
+    condition     = alltrue([for r in var.rhel8_server_roles : contains(["db", "web", "fileshare", "client"], r)])
+    error_message = "Allowed RHEL roles are: db, web, fileshare, client."
+  }
+}
+
+variable "rhel9_server_roles" {
+  description = "One entry per RHEL 9 server. Empty = not deployed; otherwise 2-10 entries. Allowed: db, web, fileshare, client."
+  type        = list(string)
+  default     = ["db", "web"]
+
+  validation {
+    condition     = length(var.rhel9_server_roles) == 0 || (length(var.rhel9_server_roles) >= 2 && length(var.rhel9_server_roles) <= 10)
+    error_message = "rhel9_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
+  }
+  validation {
+    condition     = alltrue([for r in var.rhel9_server_roles : contains(["db", "web", "fileshare", "client"], r)])
+    error_message = "Allowed RHEL roles are: db, web, fileshare, client."
+  }
+}
+
+variable "rhel10_server_roles" {
+  description = "One entry per RHEL 10 server. Empty = not deployed; otherwise 2-10 entries. Allowed: db, web, fileshare, client."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = length(var.rhel10_server_roles) == 0 || (length(var.rhel10_server_roles) >= 2 && length(var.rhel10_server_roles) <= 10)
+    error_message = "rhel10_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
+  }
+  validation {
+    condition     = alltrue([for r in var.rhel10_server_roles : contains(["db", "web", "fileshare", "client"], r)])
+    error_message = "Allowed RHEL roles are: db, web, fileshare, client."
+  }
+}
+
+variable "rhel_instance_type" {
+  description = "Instance type for RHEL servers (all major versions)."
+  type        = string
+  default     = "t3.medium"
+}
+
+variable "rhel_ami_owners" {
+  description = "AWS account IDs publishing the RHEL AMIs (Red Hat's commercial-region account by default). Verify for your region."
+  type        = list(string)
+  default     = ["309956199498"]
+}
+
+variable "rhel8_ami_id" {
+  description = "Explicit RHEL 8 AMI ID. When set the owner/name lookup is skipped for that pool."
+  type        = string
+  default     = ""
+}
+
+variable "rhel9_ami_id" {
+  description = "Explicit RHEL 9 AMI ID. When set the owner/name lookup is skipped for that pool."
+  type        = string
+  default     = ""
+}
+
+variable "rhel10_ami_id" {
+  description = "Explicit RHEL 10 AMI ID. When set the owner/name lookup is skipped for that pool."
+  type        = string
+  default     = ""
+}
+
+variable "rhel8_ami_name_filter" {
+  description = "Name glob used to discover the RHEL 8 AMI. Hourly2 = pay-as-you-go; Access2 = BYOS."
+  type        = string
+  default     = "RHEL-8.*_HVM-*-x86_64-*-Hourly2-GP*"
+}
+
+variable "rhel9_ami_name_filter" {
+  description = "Name glob used to discover the RHEL 9 AMI."
+  type        = string
+  default     = "RHEL-9.*_HVM-*-x86_64-*-Hourly2-GP*"
+}
+
+variable "rhel10_ami_name_filter" {
+  description = "Name glob used to discover the RHEL 10 AMI. RHEL 10 is recent; verify naming in your region."
+  type        = string
+  default     = "RHEL-10.*_HVM-*-x86_64-*-Hourly2-GP*"
 }
 
 variable "amazon_linux_ami_ssm_parameter" {

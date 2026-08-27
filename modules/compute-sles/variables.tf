@@ -48,7 +48,7 @@ variable "kms_key_id" {
 }
 
 variable "instance_type" {
-  description = "Instance type for all SLES servers."
+  description = "Instance type for all SLES servers (every major release)."
   type        = string
   default     = "t3.medium"
 }
@@ -59,17 +59,39 @@ variable "root_volume_size" {
   default     = 30
 }
 
-variable "sles_server_roles" {
-  description = "One entry per SLES server (list length = count, 2-10). Lowercase role becomes the Role tag and the role_<value> Ansible group. Allowed: db, web, fileshare, client. e.g. [\"db\", \"web\"]."
+#############################
+# Per-major-release role lists
+#############################
+# An EMPTY list means that release is not deployed. A non-empty list must contain
+# 2-10 entries, matching the estate-wide minimum-two rule. This lets you run
+# SLES 15 only, SLES 16 only, or both, without extra enable flags.
+
+variable "sles15_server_roles" {
+  description = "One entry per SLES 15 server. Empty = do not deploy SLES 15; otherwise 2-10 entries. Allowed roles: db, web, fileshare, client."
   type        = list(string)
-  default     = ["db", "web"]
+  default     = []
 
   validation {
-    condition     = length(var.sles_server_roles) >= 2 && length(var.sles_server_roles) <= 10
-    error_message = "Provide between 2 and 10 sles_server_roles."
+    condition     = length(var.sles15_server_roles) == 0 || (length(var.sles15_server_roles) >= 2 && length(var.sles15_server_roles) <= 10)
+    error_message = "sles15_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
   }
   validation {
-    condition     = alltrue([for r in var.sles_server_roles : contains(["db", "web", "fileshare", "client"], r)])
+    condition     = alltrue([for r in var.sles15_server_roles : contains(["db", "web", "fileshare", "client"], r)])
+    error_message = "Allowed SLES roles are: db, web, fileshare, client."
+  }
+}
+
+variable "sles16_server_roles" {
+  description = "One entry per SLES 16 server. Empty = do not deploy SLES 16; otherwise 2-10 entries. Allowed roles: db, web, fileshare, client."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = length(var.sles16_server_roles) == 0 || (length(var.sles16_server_roles) >= 2 && length(var.sles16_server_roles) <= 10)
+    error_message = "sles16_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
+  }
+  validation {
+    condition     = alltrue([for r in var.sles16_server_roles : contains(["db", "web", "fileshare", "client"], r)])
     error_message = "Allowed SLES roles are: db, web, fileshare, client."
   }
 }
@@ -77,24 +99,61 @@ variable "sles_server_roles" {
 #############################
 # AMI resolution
 #############################
-# SLES has no AWS-published SSM public parameter, so the AMI is either pinned
-# explicitly or discovered by owner + name pattern. See the data source comment
-# in main.tf for how to verify the values below for your region.
-
-variable "sles_ami_id" {
-  description = "Explicit SLES AMI ID. When set, it is used verbatim and the owner/name lookup is skipped entirely (deterministic, no drift). Leave empty to auto-discover the newest matching image."
-  type        = string
-  default     = ""
-}
+# SLES has no AWS-published SSM public parameter, so each release is either
+# pinned explicitly or discovered by owner + name pattern. See the data source
+# comment in main.tf for the full variant list and the BYOS caveat.
 
 variable "sles_ami_owners" {
-  description = "AWS account IDs (or aliases) that publish the SLES AMIs. Default is SUSE's public-cloud publisher account. VERIFY for your region before first use."
+  description = "AWS account IDs (or aliases) that publish the SLES AMIs. VERIFIED: 013907871322 is SUSE's public-cloud publisher account (confirmed in eu-west-3, both releases)."
   type        = list(string)
   default     = ["013907871322"]
 }
 
-variable "sles_ami_name_filter" {
-  description = "Name glob used to find the SLES AMI when sles_ami_id is empty. Adjust for a different service pack or architecture."
+variable "sles15_ami_id" {
+  description = "Explicit SLES 15 AMI ID. When set it is used verbatim and the lookup is skipped for that pool."
   type        = string
-  default     = "suse-sles-15-sp7-v*-hvm-ssd-x86_64"
+  default     = ""
+}
+
+variable "sles16_ami_id" {
+  description = "Explicit SLES 16 AMI ID. When set it is used verbatim and the lookup is skipped for that pool."
+  type        = string
+  default     = ""
+}
+
+variable "sles15_ami_name_filter" {
+  description = <<-DESC
+    Name glob for the SLES 15 SP7 AMI. VERIFIED against eu-west-3.
+
+    Selects the GENERAL PURPOSE PAYG image and excludes every other variant:
+      suse-sles-15-sp7-vYYYYMMDD-hvm-ssd-x86_64            <- SELECTED
+      suse-sles-15-sp7-vYYYYMMDD-ecs-hvm-ssd-x86_64        excluded (ECS-optimised)
+      suse-sles-15-sp7-chost-byos-vYYYYMMDD-hvm-ssd-x86_64 excluded (container host, BYOS)
+      suse-sles-15-sp7-sapcal-vYYYYMMDD-hvm-ssd-x86_64     excluded (SAP appliance)
+
+    The '????????' matches the 8-digit date and nothing else. Replacing it with
+    '*' would also match the '-ecs-' variant and could silently select the wrong
+    image. DO NOT "simplify" it.
+
+    Change 'sp7' here to target a different service pack.
+  DESC
+  type        = string
+  default     = "suse-sles-15-sp7-v????????-hvm-ssd-x86_64"
+}
+
+variable "sles16_ami_name_filter" {
+  description = <<-DESC
+    Name glob for the SLES 16 AMI. VERIFIED against eu-west-3.
+
+    NOTE THE DIFFERENT SCHEME: SLES 16 uses a point release ("16-0") where
+    SLES 15 uses a service pack ("15-sp7"). Same four variants, same rules:
+      suse-sles-16-0-vYYYYMMDD-hvm-ssd-x86_64            <- SELECTED
+      suse-sles-16-0-vYYYYMMDD-ecs-hvm-ssd-x86_64        excluded (ECS-optimised)
+      suse-sles-16-0-chost-byos-vYYYYMMDD-hvm-ssd-x86_64 excluded (container host, BYOS)
+      suse-sles-16-0-sapcal-vYYYYMMDD-hvm-ssd-x86_64     excluded (SAP appliance)
+
+    Change '16-0' to '16-1' etc. for a later point release.
+  DESC
+  type        = string
+  default     = "suse-sles-16-0-v????????-hvm-ssd-x86_64"
 }

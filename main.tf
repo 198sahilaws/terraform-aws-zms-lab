@@ -272,17 +272,61 @@ module "compute_sles" {
   iam_instance_profile = module.deployment.instance_profile_name
   kms_key_id           = local.ebs_kms_key_id
   instance_type        = var.sles_instance_type
-  sles_server_roles    = var.sles_server_roles
-  sles_ami_id          = var.sles_ami_id
+  sles15_server_roles  = var.sles15_server_roles
+  sles16_server_roles  = var.sles16_server_roles
   sles_ami_owners      = var.sles_ami_owners
-  sles_ami_name_filter = var.sles_ami_name_filter
+  sles15_ami_id        = var.sles15_ami_id
+  sles16_ami_id        = var.sles16_ami_id
+
+  sles15_ami_name_filter = var.sles15_ami_name_filter
+  sles16_ami_name_filter = var.sles16_ami_name_filter
+}
+
+#############################
+# RHEL compute (private; optional — 8 / 9 / 10 side by side)
+#############################
+
+# Separate module for the same reasons as compute-sles: RHEL resolves its AMIs by
+# owner/name lookup rather than an SSM public parameter, and isolating it lets the
+# whole RHEL estate be enabled or disabled without touching the other Linux hosts.
+# Instances tag OS=linux so they join os_linux and inherit the shared SSH/become
+# settings; Distro=rhel selects one group_vars file for all majors.
+module "compute_rhel" {
+  source = "./modules/compute-rhel"
+  count  = var.enable_rhel_compute ? 1 : 0
+
+  name_prefix          = module.naming.base_name
+  suffix               = local.stack_suffix
+  tags                 = module.naming.tags
+  vpc_id               = module.network.vpc_id
+  vpc_cidr             = module.network.vpc_cidr
+  subnet_ids           = module.network.private_app_subnet_ids
+  key_name             = module.keypair.key_name
+  iam_instance_profile = module.deployment.instance_profile_name
+  kms_key_id           = local.ebs_kms_key_id
+  aws_region           = var.aws_region
+  instance_type        = var.rhel_instance_type
+
+  rhel8_server_roles  = var.rhel8_server_roles
+  rhel9_server_roles  = var.rhel9_server_roles
+  rhel10_server_roles = var.rhel10_server_roles
+
+  rhel_ami_owners        = var.rhel_ami_owners
+  rhel8_ami_id           = var.rhel8_ami_id
+  rhel9_ami_id           = var.rhel9_ami_id
+  rhel10_ami_id          = var.rhel10_ami_id
+  rhel8_ami_name_filter  = var.rhel8_ami_name_filter
+  rhel9_ami_name_filter  = var.rhel9_ami_name_filter
+  rhel10_ami_name_filter = var.rhel10_ami_name_filter
 }
 
 locals {
   # Resolved once so DNS, outputs and the connection-details file all tolerate
-  # the module being disabled.
+  # the optional modules being disabled.
   sles_dns_records      = var.enable_sles_compute ? module.compute_sles[0].dns_records : {}
   sles_instances_detail = var.enable_sles_compute ? module.compute_sles[0].instances_detail : {}
+  rhel_dns_records      = var.enable_rhel_compute ? module.compute_rhel[0].dns_records : {}
+  rhel_instances_detail = var.enable_rhel_compute ? module.compute_rhel[0].instances_detail : {}
 }
 
 #############################
@@ -330,6 +374,7 @@ module "dns" {
     var.enable_windows_bastion ? { "winbastion" = module.bastion_windows[0].private_ip } : {},
     module.compute_linux.dns_records,
     local.sles_dns_records,
+    local.rhel_dns_records,
     module.compute_windows.dns_records,
     local.ansible_dns_records,
   )
@@ -367,6 +412,14 @@ locals {
       username    = d.username
     }],
     [for k, d in local.sles_instances_detail : {
+      name        = d.name
+      instance_id = d.instance_id
+      subnet_id   = d.subnet_id
+      private_ip  = d.private_ip
+      public_ip   = d.public_ip
+      username    = d.username
+    }],
+    [for k, d in local.rhel_instances_detail : {
       name        = d.name
       instance_id = d.instance_id
       subnet_id   = d.subnet_id

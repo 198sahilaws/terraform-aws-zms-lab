@@ -61,11 +61,15 @@ create_kms_key = true
 amazon_linux_server_roles = ["db", "web"]
 ubuntu_server_roles       = ["db", "web"]
 
-# ---- SLES 15 SP7 (optional; off by default) ---------------------------------
-# Same role model as the other Linux pools. Allowed roles: db, web, fileshare,
-# client. Ansible drives these via zypper (group distro_sles).
+# ---- SLES 15 SP7 / SLES 16 (optional; off by default) -----------------------
+# Each release has its own role list; an EMPTY list means that release is not
+# deployed, so any combination works (15 only, 16 only, both). All releases share
+# one SG and one Ansible group (distro_sles); the OSVersion tag gives per-release
+# targeting via osver_15 / osver_16.
+# Allowed roles: db, web, fileshare, client. Ansible drives these via zypper.
 enable_sles_compute = false
-sles_server_roles   = ["db", "web"]
+sles15_server_roles = ["db", "web"]
+sles16_server_roles = []              # e.g. ["web", "client"]
 sles_instance_type  = "t3.medium"
 # SLES has no AWS SSM public parameter, so the AMI is discovered by owner + name.
 # Pin an exact image for reproducible builds, or adjust the filter for a
@@ -73,7 +77,38 @@ sles_instance_type  = "t3.medium"
 #   aws ec2 describe-images --owners 013907871322 --region eu-west-3 \
 #     --filters 'Name=name,Values=suse-sles-15-sp7-*' \
 #     --query 'reverse(sort_by(Images,&CreationDate))[:5].[Name,ImageId]' --output table
-# sles_ami_id          = "ami-0123456789abcdef0"
+# Defaults are VERIFIED for eu-west-3 and select the general-purpose PAYG image
+# for each release. The '????????' matches the 8-digit date exactly; replacing it
+# with '*' would also match the '-ecs-' variant and could select a wrong image.
+# Note the differing schemes: 15 uses a service pack, 16 uses a point release.
+# sles_ami_owners        = ["013907871322"]
+# sles15_ami_name_filter = "suse-sles-15-sp7-v????????-hvm-ssd-x86_64"
+# sles16_ami_name_filter = "suse-sles-16-0-v????????-hvm-ssd-x86_64"
+# sles15_ami_id          = "ami-0123456789abcdef0"   # pin exactly (skips the lookup)
+
+# ---- RHEL 8 / 9 / 10 (optional; off by default) ------------------------------
+# Each major version has its own role list; an EMPTY list means that version is
+# not deployed, so any combination works (9 only, 8+10, all three...). All majors
+# share one SG and one Ansible group (distro_rhel); the OSVersion tag gives
+# per-release targeting via osver_8 / osver_9 / osver_10.
+# Allowed roles: db, web, fileshare, client.
+enable_rhel_compute = false
+rhel8_server_roles  = []              # e.g. ["db", "web"]
+rhel9_server_roles  = ["db", "web"]
+rhel10_server_roles = []              # e.g. ["web", "client"]
+rhel_instance_type  = "t3.medium"
+# RHEL has no AWS SSM public parameter, so AMIs are discovered by owner + name.
+# The default filters target Hourly2 (pay-as-you-go) images; swap to Access2 for
+# BYOS. Verify for your region with:
+#   aws ec2 describe-images --owners 309956199498 --region eu-west-3 \
+#     --filters 'Name=name,Values=RHEL-9.*_HVM-*x86_64*' \
+#     --query 'reverse(sort_by(Images,&CreationDate))[:5].[Name,ImageId]' --output table
+# NOTE: most_recent selects by PUBLISH DATE, not version. Red Hat republishes
+# older minors, so "RHEL-9.*" can resolve to 9.6 even when 9.8 exists. To pin a
+# minor, narrow the filter; to pin exactly, set the AMI id.
+# rhel_ami_owners        = ["309956199498"]        # verified for eu-west-3
+# rhel9_ami_name_filter  = "RHEL-9.8.*_HVM-*-x86_64-*-Hourly2-GP*"   # pin minor 9.8
+# rhel9_ami_id           = "ami-00b48edeb4aa07242"                   # pin exactly
 # sles_ami_owners      = ["013907871322"]
 # sles_ami_name_filter = "suse-sles-15-sp7-v*-hvm-ssd-x86_64"
 windows_server_roles      = ["dc", "web"] # e.g. ["dc", "rodc", "web", "fileshare"] for 4
