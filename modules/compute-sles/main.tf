@@ -117,7 +117,7 @@ data "aws_ami" "sles" {
 }
 
 # SLES workloads: all inbound from the VPC, all outbound. Mirrors the
-# compute-linux / compute-rhel / compute-windows posture — non-VPC inbound is
+# compute-amazonlinux / compute-ubuntu / compute-rhel / compute-windows posture — non-VPC inbound is
 # dropped by the default deny, and the bastions keep their own locked-down SGs.
 resource "aws_security_group" "sles" {
   name        = "${var.name_prefix}-sles-sg${local.sfx}"

@@ -208,8 +208,14 @@ variable "bastion_allowed_cidrs" {
 # Linux compute
 #############################
 
-variable "linux_instance_type" {
-  description = "Instance type for all Linux servers (both Amazon Linux and Ubuntu)."
+variable "amazon_linux_instance_type" {
+  description = "Instance type for Amazon Linux servers."
+  type        = string
+  default     = "t3.medium"
+}
+
+variable "ubuntu_instance_type" {
+  description = "Instance type for Ubuntu servers."
   type        = string
   default     = "t3.medium"
 }
@@ -448,7 +454,7 @@ variable "ubuntu_ami_ssm_parameter" {
 variable "windows_instance_type" {
   description = "Instance type for all Windows servers."
   type        = string
-  default     = "t3.large"
+  default     = "t3.medium"
 }
 
 variable "windows_server_roles" {

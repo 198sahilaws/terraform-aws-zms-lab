@@ -134,19 +134,33 @@ output "windows_bastion_private_ip" {
 # Compute
 #############################
 
-output "linux_instance_ids" {
-  description = "Map of logical name => Linux instance ID."
-  value       = module.compute_linux.instance_ids
+output "amazon_linux_instance_ids" {
+  description = "Map of logical name => Amazon Linux instance ID."
+  value       = module.compute_amazonlinux.instance_ids
 }
 
+output "amazon_linux_private_ips" {
+  description = "Map of logical name => Amazon Linux private IP."
+  value       = module.compute_amazonlinux.private_ips
+}
+
+output "ubuntu_instance_ids" {
+  description = "Map of logical name => Ubuntu instance ID."
+  value       = module.compute_ubuntu.instance_ids
+}
+
+output "ubuntu_private_ips" {
+  description = "Map of logical name => Ubuntu private IP."
+  value       = module.compute_ubuntu.private_ips
+}
+
+# Combined view across both distros, keys prefixed so they cannot collide.
 output "linux_private_ips" {
-  description = "Map of logical name => Linux private IP."
-  value       = module.compute_linux.private_ips
-}
-
-output "linux_public_ips" {
-  description = "Map of logical name => Linux public IP (empty: these hosts are private)."
-  value       = module.compute_linux.public_ips
+  description = "Map of host => private IP for every Amazon Linux and Ubuntu instance."
+  value = merge(
+    { for k, v in module.compute_amazonlinux.private_ips : "amazon-${k}" => v },
+    { for k, v in module.compute_ubuntu.private_ips : "ubuntu-${k}" => v },
+  )
 }
 
 output "sles_instance_ids" {
@@ -200,7 +214,8 @@ output "all_host_private_ips" {
   value = merge(
     var.enable_linux_bastion ? { bastion = local.linux_bastion_private_ip } : {},
     var.enable_windows_bastion ? { winbastion = module.bastion_windows[0].private_ip } : {},
-    { for k, v in module.compute_linux.private_ips : "linux-${k}" => v },
+    { for k, v in module.compute_amazonlinux.private_ips : "amazon-${k}" => v },
+    { for k, v in module.compute_ubuntu.private_ips : "ubuntu-${k}" => v },
     var.enable_sles_compute ? module.compute_sles[0].private_ips : {},
     var.enable_rhel_compute ? module.compute_rhel[0].private_ips : {},
     { for k, v in module.compute_windows.private_ips : "win-${k}" => v },
@@ -212,7 +227,8 @@ output "all_host_public_ips" {
   value = merge(
     var.enable_linux_bastion ? { bastion = local.linux_bastion_public_ip } : {},
     var.enable_windows_bastion ? { winbastion = module.bastion_windows[0].public_ip } : {},
-    { for k, v in module.compute_linux.public_ips : "linux-${k}" => v },
+    { for k, v in module.compute_amazonlinux.public_ips : "amazon-${k}" => v },
+    { for k, v in module.compute_ubuntu.public_ips : "ubuntu-${k}" => v },
     { for k, v in module.compute_windows.public_ips : "win-${k}" => v },
   )
 }

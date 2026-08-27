@@ -114,8 +114,12 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
      ├─ secrets ──▶ one consolidated Secrets Manager secret (JSON: SSH key + WinRM account)
      ├─ ansible-control ▶ control node in the management subnet: SG, IAM, repo EBS
      ├─ bastion ──▶ Ubuntu jump host in a public subnet (only SSH ingress)
-     ├─ compute-linux ▶ Amazon Linux + Ubuntu, private, SSH from bastion + control SGs
-     ├─ compute-windows ▶ Windows 2019 + 2022, private, RDP from bastion + WinRM from control
+     ├─ bastion-windows ▶ optional Windows jump host in a public subnet (RDP)
+     ├─ compute-amazonlinux ▶ Amazon Linux 2023, private
+     ├─ compute-ubuntu ▶ Ubuntu 24.04, private
+     ├─ compute-sles ▶ optional SLES 15 SP7 / 16, private
+     ├─ compute-rhel ▶ optional RHEL 8 / 9 / 10, private
+     ├─ compute-windows ▶ Windows 2019 + 2022, private, WinRM from control
      └─ dns ──────▶ private hosted zone + dynamic A records for every host
 ```
 
@@ -142,7 +146,11 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
     ├── secrets/            # one consolidated Secrets Manager secret (SSH key + WinRM JSON)
     ├── ansible-control/    # private Ansible control node + cloud-init.yaml
     ├── bastion/            # Ubuntu bastion (single SSH entry point)
-    ├── compute-linux/      # Amazon Linux + Ubuntu workloads
+    ├── bastion-windows/    # optional Windows bastion (RDP entry point)
+    ├── compute-amazonlinux/ # Amazon Linux 2023 workloads
+    ├── compute-ubuntu/     # Ubuntu 24.04 workloads
+    ├── compute-sles/       # optional SLES 15 SP7 / 16 workloads
+    ├── compute-rhel/       # optional RHEL 8 / 9 / 10 workloads
     └── compute-windows/    # Windows Server 2019 + 2022 workloads
 ```
 
@@ -159,7 +167,11 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
 | `secrets` | One consolidated Secrets Manager secret (JSON: SSH key + WinRM account). | `aws_secretsmanager_secret`, optional `aws_secretsmanager_secret_version` |
 | `ansible-control` | Private control node + IAM (EC2 inventory + secrets read + SSM core) + repo EBS. | `aws_security_group`, `aws_iam_role`/policies/profile, `aws_instance`, `aws_ebs_volume` + attachment |
 | `bastion` | Ubuntu jump host in a public subnet; the only public SSH ingress. | `aws_security_group`, `aws_instance`, `aws_eip` |
-| `compute-linux` | Amazon Linux 2023 + Ubuntu 24.04 workloads, private. | `aws_security_group`, `aws_instance` (for_each) |
+| `bastion-windows` | Optional Windows jump host in a public subnet; RDP entry point. Tagged `OS=bastion` so Ansible never targets it. | `aws_security_group`, `aws_instance`, `aws_eip` |
+| `compute-amazonlinux` | Amazon Linux 2023 workloads, private. AMI via SSM public parameter. | `aws_security_group`, `aws_instance` (for_each), `aws_ssm_parameter` |
+| `compute-ubuntu` | Ubuntu 24.04 workloads, private. AMI via SSM public parameter; snap-aware SSM agent enable. | `aws_security_group`, `aws_instance` (for_each), `aws_ssm_parameter` |
+| `compute-sles` | Optional SLES 15 SP7 / 16 workloads, private. One pool per release; AMI by owner + name filter. | `aws_security_group`, `aws_instance` (for_each), `aws_ami` (for_each) |
+| `compute-rhel` | Optional RHEL 8 / 9 / 10 workloads, private. One pool per major; AMI by owner + name filter. | `aws_security_group`, `aws_instance` (for_each), `aws_ami` (for_each) |
 | `compute-windows` | Windows Server 2019 + 2022 workloads, private, WinRM listener. | `aws_security_group`, `aws_instance` (for_each) |
 | `dns` | Route 53 private hosted zone + one A record per host. | `aws_route53_zone`, `aws_route53_record` (for_each) |
 
@@ -691,11 +703,22 @@ A condensed view of each module's variables (root passes these via the wiring in
 - **bastion** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`, `subnet_id`,
   `key_name`, `ami_ssm_parameter`, `instance_type`, `root_volume_size`, `kms_key_id`,
   `iam_instance_profile`, `bastion_allowed_cidrs`, `associate_eip`.
-- **compute-linux** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
-  `subnet_ids`, `key_name`, `iam_instance_profile`, `bastion_security_group_id`,
-  `control_security_group_id`, `kms_key_id`, `instance_type`, `root_volume_size`,
-  `amazon_linux_server_roles`, `ubuntu_server_roles`, `amazon_linux_ami_ssm_parameter`,
-  `ubuntu_ami_ssm_parameter`.
+- **compute-amazonlinux** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
+  `subnet_ids`, `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
+  `root_volume_size`, `amazon_linux_server_roles`, `ami_ssm_parameter`.
+- **compute-ubuntu** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
+  `subnet_ids`, `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
+  `root_volume_size`, `ubuntu_server_roles`, `ami_ssm_parameter`.
+- **compute-sles** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
+  `subnet_ids`, `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
+  `root_volume_size`, `sles15_server_roles`, `sles16_server_roles`,
+  `sles_ami_owners`, `sles15_ami_name_filter`, `sles16_ami_name_filter`,
+  `sles15_ami_id`, `sles16_ami_id`.
+- **compute-rhel** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
+  `subnet_ids`, `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
+  `root_volume_size`, `aws_region`, `rhel8_server_roles`, `rhel9_server_roles`,
+  `rhel10_server_roles`, `rhel_ami_owners`, `rhel{8,9,10}_ami_name_filter`,
+  `rhel{8,9,10}_ami_id`.
 - **compute-windows** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
   `subnet_ids`, `iam_instance_profile`, `bastion_security_group_id`,
   `control_security_group_id`, `kms_key_id`, `instance_type`, `root_volume_size`,

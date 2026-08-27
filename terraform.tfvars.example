@@ -1,161 +1,273 @@
 ###############################################################################
-# Example tfvars. Copy to terraform.tfvars and edit. The stack is deployable
-# with ONLY this file edited — no source changes are needed to customise names,
-# tags, sizes, or CIDRs.
+#  ZMS AWS LAB — EXAMPLE VARIABLES
+#
+#  Copy to terraform.tfvars and edit. The whole stack is deployable by editing
+#  ONLY this file — no source changes are needed to change names, tags, sizes,
+#  CIDRs, or which operating systems get deployed.
+#
+#  CONTENTS
+#    1. Naming & tagging
+#    2. Region & network
+#    3. DNS
+#    4. Encryption
+#    5. Access — bastions
+#    6. SERVER ROLES  ← what gets deployed, all operating systems in one place
+#    7. Instance sizing
+#    8. AMI selection (advanced / optional)
+#    9. Windows administrator account
+#   10. Ansible control node
+#   11. Credentials stored in the consolidated secret
+#   12. Software artifacts
+#
+#  SECRETS: anything marked "sensitive" is better supplied as an environment
+#  variable than committed here, e.g.
+#      export TF_VAR_windows_admin_password='...'
 ###############################################################################
 
-# ---- Naming & tagging -------------------------------------------------------
+
+###############################################################################
+# 1. NAMING & TAGGING
+#    Every resource is named "{name_prefix}-{environment}-{component}-{suffix}".
+###############################################################################
+
 name_prefix          = "zms"
 environment          = "dev"
 project              = "zms-aws-lab"
 owner                = "platform-team"
 cost_center          = "engineering"
-random_suffix_length = 6 # 5-7; random lowercase-alphanumeric string appended to every name
+random_suffix_length = 6 # 5-7 lowercase-alphanumeric chars appended to every name
 
-# Arbitrary extra tags merged onto the standard set and applied everywhere.
+# Extra tags merged onto the standard set (Environment, Owner, Project,
+# CostCenter, ManagedBy) and applied to every resource.
 tags = {
   Team       = "infra"
   Compliance = "internal"
 }
 
-# ---- Region & network -------------------------------------------------------
+
+###############################################################################
+# 2. REGION & NETWORK
+###############################################################################
+
 aws_region = "eu-west-3"
 vpc_cidr   = "10.0.0.0/16"
 
-# Leave empty to auto-select the first two AZs in the region.
+# IMPORTANT: leave EMPTY to auto-select the first two AZs in whichever region is
+# set above. Pinning AZ names here (e.g. ["eu-west-3a"]) breaks the stack if you
+# later change aws_region.
 availability_zones = []
 
-# Leave subnet CIDR lists empty to derive them from vpc_cidr via cidrsubnet().
+# Leave empty to derive all subnet CIDRs from vpc_cidr via cidrsubnet().
 public_subnet_cidrs      = []
-private_app_subnet_cidrs = []
-private_eks_subnet_cidrs = []
-management_subnet_cidrs  = [] # private mgmt tier; hosts the Ansible control node
+private_app_subnet_cidrs = [] # workload tier
+private_eks_subnet_cidrs = [] # reserved for future EKS use
+management_subnet_cidrs  = [] # hosts the Ansible control node
 
 enable_nat_gateway = true
-single_nat_gateway = false # set true to save cost in non-prod (one shared NAT)
+single_nat_gateway = false # true = one shared NAT (cheaper, less HA)
 
-# ---- DNS --------------------------------------------------------------------
+
+###############################################################################
+# 3. DNS
+#    Private hosted zone; every instance is registered automatically.
+###############################################################################
+
 private_dns_zone_name = "internal.example.local"
+# private_dns_force_destroy = true   # delete records on destroy (avoids HostedZoneNotEmpty)
 
-# ---- Bastion (REQUIRED: restrict to your admin IP, never 0.0.0.0/0) ---------
-bastion_instance_type = "t3.micro"
+
+###############################################################################
+# 4. ENCRYPTION
+###############################################################################
+
+create_kms_key = true # false = use the account default EBS key
+# kms_key_id   = "arn:aws:kms:...:key/..."   # only when create_kms_key = false
+
+
+###############################################################################
+# 5. ACCESS — BASTIONS
+#    The only internet-facing hosts. Workloads have no public IPs.
+###############################################################################
+
+# REQUIRED. Restrict to your admin IP; 0.0.0.0/0 exposes SSH/RDP to the internet.
+# Governs BOTH bastions.
 bastion_allowed_cidrs = ["203.0.113.10/32"] # <-- replace with YOUR admin IP /32
 
-# Bastion toggles. The Linux (SSH) bastion is on by default; the Windows (RDP)
-# bastion is off. Disabling the Linux bastion means workloads/control node are
-# reached in-VPC (e.g. SSM Session Manager). bastion_allowed_cidrs governs both.
-enable_linux_bastion          = true
-enable_windows_bastion        = false
-# windows_bastion_instance_type = "t3.medium"
+enable_linux_bastion   = true  # Ubuntu jump host, SSH
+enable_windows_bastion = false # Windows Server jump host, RDP
 
-# ---- Encryption -------------------------------------------------------------
-create_kms_key = true
+# With both disabled, reach the estate in-VPC only (SSM Session Manager, VPN,
+# or peering).
 
-# ---- Compute servers: one list entry per server, value = that server's role -
-# List length = number of servers (minimum 2 each). Servers are round-robined
-# across availability_zones by list order. Each lowercase role becomes the Role
-# tag and the role_<value> Ansible inventory group (matches the playbooks).
-# 2-10 entries per OS. Allowed Linux roles: db, web, fileshare, client.
-# Allowed Windows roles: dc, rodc, fileshare, web, client (must include >=1 dc).
-# A Windows "dc" or "rodc" also gets Domain_Controller=Enabled.
+
+###############################################################################
+# 6. SERVER ROLES  —  WHAT ACTUALLY GETS DEPLOYED
+#
+#  HOW THIS WORKS
+#    * One list entry = one server. The list LENGTH is the server count.
+#    * The value is that server's ROLE, which becomes the EC2 "Role" tag and the
+#      Ansible inventory group role_<value> — that is what selects the playbooks
+#      applied to it.
+#    * Servers are round-robined across availability_zones in list order.
+#    * 2-10 entries per list.
+#
+#  ALLOWED ROLES
+#    Linux (all distros) : db, web, fileshare, client
+#    Windows             : dc, rodc, fileshare, web, client   (must include >=1 dc)
+#                          "dc" and "rodc" also get Domain_Controller=Enabled
+#
+#  OPTIONAL DISTROS
+#    SLES and RHEL are OFF by default. Enable the toggle, then populate the
+#    per-release lists. An EMPTY list means that release is not deployed, so any
+#    combination works (RHEL 9 only, SLES 15+16, etc).
+###############################################################################
+
+# --- Amazon Linux 2023 (always deployed) -------------------------------------
 amazon_linux_server_roles = ["db", "web"]
-ubuntu_server_roles       = ["db", "web"]
 
-# ---- SLES 15 SP7 / SLES 16 (optional; off by default) -----------------------
-# Each release has its own role list; an EMPTY list means that release is not
-# deployed, so any combination works (15 only, 16 only, both). All releases share
-# one SG and one Ansible group (distro_sles); the OSVersion tag gives per-release
-# targeting via osver_15 / osver_16.
-# Allowed roles: db, web, fileshare, client. Ansible drives these via zypper.
+# --- Ubuntu 24.04 (always deployed) ------------------------------------------
+ubuntu_server_roles = ["db", "web"]
+
+# --- Windows Server 2022 (always deployed) -----------------------------------
+windows_server_roles = ["dc", "web"] # e.g. ["dc", "rodc", "web", "fileshare"]
+
+# --- SLES 15 SP7 / SLES 16 (optional) ----------------------------------------
+# Both releases share one security group and one Ansible group (distro_sles);
+# the OSVersion tag gives per-release targeting via osver_15 / osver_16.
 enable_sles_compute = false
 sles15_server_roles = ["db", "web"]
-sles16_server_roles = []              # e.g. ["web", "client"]
-sles_instance_type  = "t3.medium"
-# SLES has no AWS SSM public parameter, so the AMI is discovered by owner + name.
-# Pin an exact image for reproducible builds, or adjust the filter for a
-# different service pack. Verify the owner/pattern for your region with:
-#   aws ec2 describe-images --owners 013907871322 --region eu-west-3 \
-#     --filters 'Name=name,Values=suse-sles-15-sp7-*' \
-#     --query 'reverse(sort_by(Images,&CreationDate))[:5].[Name,ImageId]' --output table
-# Defaults are VERIFIED for eu-west-3 and select the general-purpose PAYG image
-# for each release. The '????????' matches the 8-digit date exactly; replacing it
-# with '*' would also match the '-ecs-' variant and could select a wrong image.
-# Note the differing schemes: 15 uses a service pack, 16 uses a point release.
+sles16_server_roles = [] # e.g. ["web", "client"]
+
+# --- RHEL 8 / 9 / 10 (optional) ----------------------------------------------
+# All majors share one security group and one Ansible group (distro_rhel); the
+# OSVersion tag gives per-release targeting via osver_8 / osver_9 / osver_10.
+# NOTE: RHEL 8 ships Python 3.6, which Ansible cannot use on a managed node. The
+# control node installs python3.11 automatically via a raw bootstrap playbook.
+enable_rhel_compute = false
+rhel8_server_roles  = [] # e.g. ["db", "web"]
+rhel9_server_roles  = ["db", "web"]
+rhel10_server_roles = [] # e.g. ["web", "client"]
+
+
+###############################################################################
+# 7. INSTANCE SIZING
+###############################################################################
+
+amazon_linux_instance_type    = "t3.medium"
+ubuntu_instance_type          = "t3.medium"
+sles_instance_type            = "t3.medium" # all SLES releases
+rhel_instance_type            = "t3.medium" # all RHEL majors
+windows_instance_type         = "t3.medium"
+ansible_control_instance_type = "t3.medium"
+bastion_instance_type         = "t3.micro"  # Linux bastion
+windows_bastion_instance_type = "t3.medium" # Windows bastion
+
+
+###############################################################################
+# 8. AMI SELECTION  (advanced — the defaults are correct for eu-west-3)
+#
+#  Amazon Linux, Ubuntu and Windows resolve from AWS SSM public parameters and
+#  are region-agnostic. SLES and RHEL have no such parameter, so they are
+#  discovered by publisher account + name pattern, or pinned by AMI ID.
+#
+#  Pin an AMI ID for reproducible builds — it also skips the lookup entirely.
+#  AMI IDs are REGION-SPECIFIC; clear them if you change aws_region.
+###############################################################################
+
+# --- SSM-parameter distros (rarely changed) ----------------------------------
+# amazon_linux_ami_ssm_parameter = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+# ubuntu_ami_ssm_parameter       = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+# windows_ami_ssm_parameter      = "/aws/service/ami-windows-latest/Windows_Server-2022-English-Full-Base"  # 2019: swap 2022 -> 2019
+
+# --- SLES --------------------------------------------------------------------
+# Defaults select the general-purpose PAYG image and exclude the -ecs-,
+# chost-byos and sapcal variants. The '????????' matches the 8-digit date
+# EXACTLY — replacing it with '*' would also match '-ecs-' and could silently
+# select the wrong image. Note 15 uses a service pack, 16 a point release.
+# Verify variants for another region with:
+#   aws ec2 describe-images --owners 013907871322 --region <region> \
+#     --filters 'Name=name,Values=suse-sles-16-*x86_64' \
+#     --query 'Images[].Name' --output text | tr '\t' '\n' \
+#     | sed -E 's/-v[0-9]{8}-/-vDATE-/' | sort -u
 # sles_ami_owners        = ["013907871322"]
 # sles15_ami_name_filter = "suse-sles-15-sp7-v????????-hvm-ssd-x86_64"
 # sles16_ami_name_filter = "suse-sles-16-0-v????????-hvm-ssd-x86_64"
-# sles15_ami_id          = "ami-0123456789abcdef0"   # pin exactly (skips the lookup)
+# sles15_ami_id          = "ami-0123456789abcdef0"
+# sles16_ami_id          = "ami-0123456789abcdef0"
 
-# ---- RHEL 8 / 9 / 10 (optional; off by default) ------------------------------
-# Each major version has its own role list; an EMPTY list means that version is
-# not deployed, so any combination works (9 only, 8+10, all three...). All majors
-# share one SG and one Ansible group (distro_rhel); the OSVersion tag gives
-# per-release targeting via osver_8 / osver_9 / osver_10.
-# Allowed roles: db, web, fileshare, client.
-enable_rhel_compute = false
-rhel8_server_roles  = []              # e.g. ["db", "web"]
-rhel9_server_roles  = ["db", "web"]
-rhel10_server_roles = []              # e.g. ["web", "client"]
-rhel_instance_type  = "t3.medium"
-# RHEL has no AWS SSM public parameter, so AMIs are discovered by owner + name.
-# The default filters target Hourly2 (pay-as-you-go) images; swap to Access2 for
-# BYOS. Verify for your region with:
-#   aws ec2 describe-images --owners 309956199498 --region eu-west-3 \
+# --- RHEL --------------------------------------------------------------------
+# Defaults target Hourly2 (pay-as-you-go, subscription billed via AWS). Swap to
+# Access2 for BYOS.
+#
+# GOTCHA: the lookup takes the most recently PUBLISHED image, not the highest
+# version. Red Hat republishes older minors, so "RHEL-9.*" can resolve to 9.6
+# even when 9.8 exists. Narrow the filter or pin the ID to control the minor.
+#   aws ec2 describe-images --owners 309956199498 --region <region> \
 #     --filters 'Name=name,Values=RHEL-9.*_HVM-*x86_64*' \
 #     --query 'reverse(sort_by(Images,&CreationDate))[:5].[Name,ImageId]' --output table
-# NOTE: most_recent selects by PUBLISH DATE, not version. Red Hat republishes
-# older minors, so "RHEL-9.*" can resolve to 9.6 even when 9.8 exists. To pin a
-# minor, narrow the filter; to pin exactly, set the AMI id.
-# rhel_ami_owners        = ["309956199498"]        # verified for eu-west-3
-# rhel9_ami_name_filter  = "RHEL-9.8.*_HVM-*-x86_64-*-Hourly2-GP*"   # pin minor 9.8
-# rhel9_ami_id           = "ami-00b48edeb4aa07242"                   # pin exactly
-# sles_ami_owners      = ["013907871322"]
-# sles_ami_name_filter = "suse-sles-15-sp7-v*-hvm-ssd-x86_64"
-windows_server_roles      = ["dc", "web"] # e.g. ["dc", "rodc", "web", "fileshare"] for 4
+# rhel_ami_owners        = ["309956199498"]
+# rhel8_ami_name_filter  = "RHEL-8.*_HVM-*-x86_64-*-Hourly2-GP*"
+# rhel9_ami_name_filter  = "RHEL-9.8.*_HVM-*-x86_64-*-Hourly2-GP*"  # pin minor 9.8
+# rhel10_ami_name_filter = "RHEL-10.*_HVM-*-x86_64-*-Hourly2-GP*"
+# rhel8_ami_id           = "ami-0123456789abcdef0"
+# rhel9_ami_id           = "ami-00b48edeb4aa07242"
+# rhel10_ami_id          = "ami-0123456789abcdef0"
 
-# ---- Linux compute ----------------------------------------------------------
-linux_instance_type = "t3.medium"
-# amazon_linux_ami_ssm_parameter = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
-# ubuntu_ami_ssm_parameter       = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+# --- Rarely changed ----------------------------------------------------------
+# key_pair_name            = ""     # empty = "{name_prefix}-{environment}-key-{suffix}"
+# store_private_key_in_ssm = false  # also store the generated key in SSM Parameter Store
+# map_public_ip_on_launch  = true   # auto-assign public IPs in the public subnets
 
-# ---- Windows compute --------------------------------------------------------
-windows_instance_type  = "t3.large"
-# windows_ami_ssm_parameter = "/aws/service/ami-windows-latest/Windows_Server-2022-English-Full-Base" # 2019: swap 2022 -> 2019
+
+###############################################################################
+# 9. WINDOWS ADMINISTRATOR ACCOUNT
+#    Created on every Windows server at first boot and used by Ansible over
+#    WinRM. The same values are written into the consolidated secret.
+###############################################################################
+
 windows_admin_username = "zmsadmin"
-# Supply via env instead of committing: export TF_VAR_windows_admin_password='...'
+# SENSITIVE — prefer: export TF_VAR_windows_admin_password='...'
 windows_admin_password = "ChangeMe-Str0ng!Passw0rd"
 
-# ---- Software management (Ansible) -----------------------------------------
-# Software is managed out-of-band by Ansible. Optionally point instances at an
-# S3 bucket of artifacts (deb/rpm/MSI) that Ansible can fetch; grants scoped
-# read-only S3 access. Leave empty to skip the S3 policy.
-artifact_bucket = ""
 
-# ---- Ansible control node --------------------------------------------------
-enable_ansible_control        = true
-ansible_control_instance_type = "t3.medium"
-ansible_repo_volume_size      = 20
+###############################################################################
+# 10. ANSIBLE CONTROL NODE
+#     Private EC2 instance that pushes configuration to the whole estate.
+###############################################################################
 
-# Optional ansible-pull source (leave empty to skip the reconverge cron).
+enable_ansible_control   = true
+ansible_repo_volume_size = 20 # GiB, persistent /srv/repos volume
+
+# Git repo the control node clones and converges from.
 control_repo_url    = "https://github.com/198sahilaws/ZMS-AWS-Ansible-2.git"
 control_repo_branch = "main"
 reconverge_minutes  = 15
 
-# Populate the single consolidated Ansible credentials secret (SSH key + WinRM
-# account + provision_key) from Terraform. Set false to create an empty container
-# and set the JSON value out of band instead.
+# Populate the consolidated credentials secret from the values in this file.
+# Set to false to create an empty container and supply the JSON out of band.
 populate_ansible_secret = true
 
-# Arbitrary provisioning nonce (also the ZMS Enforcer nonce) stored under the
-# secret's "provision_key" key. Has a default; override here or via TF_VAR_.
-# provision_key = "4|prod.zpath.net|...|288263465653501953|1"
 
-# ---- Extra credentials folded into the ONE consolidated secret --------------
-# All optional (default empty). Terraform writes them as key/value pairs in the
-# single secret; the playbooks read them via ansible_credentials.<key>. Prefer
-# supplying these via TF_VAR_* env vars rather than committing them here.
-# dsrm_password        = "..."                 # windows-adds  (DSRM/safe-mode)
-# domain_join_username = "ALCOR\\joinadmin"    # windows-domain-join
-# domain_join_password = "..."                 # windows-domain-join
-# mysql_root_password  = "..."                 # ubuntu/amazonlinux mysql
-# samba_password       = "..."                 # linux-fileshare (Samba account)
+###############################################################################
+# 11. CREDENTIALS STORED IN THE CONSOLIDATED SECRET
+#     Terraform writes these as keys in ONE AWS Secrets Manager secret. Each
+#     playbook reads only the single field it needs, at the point of use.
+#     All optional (default empty) — prefer TF_VAR_* env vars over committing.
+###############################################################################
+
+# provision_key        = "4|prod.zpath.net|...|1"  # ZMS Enforcer nonce
+# dsrm_password        = "..."                     # windows-adds (AD safe-mode)
+# domain_join_username = "ALCOR\\joinadmin"        # windows-domain-join / windows-rodc
+# domain_join_password = "..."                     # windows-domain-join / windows-rodc
+# mysql_root_password  = "..."                     # all *-mysql / *-mariadb playbooks
+# samba_password       = "..."                     # linux-fileshare (Samba account)
+
+
+###############################################################################
+# 12. SOFTWARE ARTIFACTS (optional)
+#     Software is managed by Ansible from public repos. Optionally point
+#     instances at an S3 bucket of artifacts (deb/rpm/MSI); grants scoped
+#     read-only S3 access. Empty = no S3 policy attached.
+###############################################################################
+
+artifact_bucket = ""

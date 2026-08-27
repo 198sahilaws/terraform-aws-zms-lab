@@ -69,7 +69,7 @@ variable "windows_admin_password" {
 variable "instance_type" {
   description = "Instance type for all Windows servers."
   type        = string
-  default     = "t3.large"
+  default     = "t3.medium"
 }
 
 variable "root_volume_size" {

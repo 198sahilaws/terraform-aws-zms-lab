@@ -48,8 +48,8 @@ locals {
   # EMPTY list when every major-version role list is empty (a reachable state —
   # enable_rhel_compute = true with rhel8/9/10 all unset). Without this guard
   # `merge()` fails at plan time with "Not enough function arguments".
-  # compute-linux does not need the guard because its two pools always have at
-  # least two roles each.
+  # Single-version modules (compute-amazonlinux, compute-ubuntu) cannot hit this,
+  # because their role list is validated to hold at least two entries.
   instances = length(local.pool_maps) > 0 ? merge(local.pool_maps...) : {}
 
   # Resolved AMI per pool: explicit ID wins, else the discovered image.
@@ -117,7 +117,7 @@ data "aws_ami" "rhel" {
 }
 
 # RHEL workloads: all inbound from the VPC, all outbound. Mirrors the
-# compute-linux / compute-sles / compute-windows posture — non-VPC inbound is
+# compute-amazonlinux / compute-ubuntu / compute-sles / compute-windows posture — non-VPC inbound is
 # dropped by the default deny, and the bastions keep their own locked-down SGs.
 resource "aws_security_group" "rhel" {
   name        = "${var.name_prefix}-rhel-sg${local.sfx}"

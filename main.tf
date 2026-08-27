@@ -227,8 +227,13 @@ locals {
 # Linux compute (private)
 #############################
 
-module "compute_linux" {
-  source = "./modules/compute-linux"
+# Amazon Linux and Ubuntu are separate modules (rather than two pools of a shared
+# compute-linux module) so each owns its own security group, AMI parameter and
+# first-boot handling — the SSM agent is a plain systemd unit on Amazon Linux but
+# a snap on Ubuntu, which the shared module had to paper over. This also matches
+# compute-sles / compute-rhel, so every distro follows one shape.
+module "compute_amazonlinux" {
+  source = "./modules/compute-amazonlinux"
 
   name_prefix               = module.naming.base_name
   suffix                    = local.stack_suffix
@@ -238,22 +243,34 @@ module "compute_linux" {
   subnet_ids                = module.network.private_app_subnet_ids
   key_name                  = module.keypair.key_name
   iam_instance_profile      = module.deployment.instance_profile_name
-  bastion_security_group_id         = local.linux_bastion_sg_id
-  windows_bastion_security_group_id = local.windows_bastion_sg_id
-  control_security_group_id         = local.control_security_group_id
-  kms_key_id                        = local.ebs_kms_key_id
-  instance_type                     = var.linux_instance_type
-  amazon_linux_server_roles      = var.amazon_linux_server_roles
-  ubuntu_server_roles            = var.ubuntu_server_roles
-  amazon_linux_ami_ssm_parameter = var.amazon_linux_ami_ssm_parameter
-  ubuntu_ami_ssm_parameter       = var.ubuntu_ami_ssm_parameter
+  kms_key_id                = local.ebs_kms_key_id
+  instance_type             = var.amazon_linux_instance_type
+  amazon_linux_server_roles = var.amazon_linux_server_roles
+  ami_ssm_parameter         = var.amazon_linux_ami_ssm_parameter
+}
+
+module "compute_ubuntu" {
+  source = "./modules/compute-ubuntu"
+
+  name_prefix          = module.naming.base_name
+  suffix               = local.stack_suffix
+  tags                 = module.naming.tags
+  vpc_id               = module.network.vpc_id
+  vpc_cidr             = module.network.vpc_cidr
+  subnet_ids           = module.network.private_app_subnet_ids
+  key_name             = module.keypair.key_name
+  iam_instance_profile = module.deployment.instance_profile_name
+  kms_key_id           = local.ebs_kms_key_id
+  instance_type        = var.ubuntu_instance_type
+  ubuntu_server_roles  = var.ubuntu_server_roles
+  ami_ssm_parameter    = var.ubuntu_ami_ssm_parameter
 }
 
 #############################
 # SLES compute (private; optional)
 #############################
 
-# Separate module rather than a third pool in compute-linux: SLES resolves its AMI
+# Its own module, like every other distro: SLES resolves its AMI
 # by owner/name lookup instead of an SSM public parameter, and keeping it isolated
 # lets it be enabled/disabled without touching the other Linux hosts. It still
 # tags OS=linux, so its instances join os_linux and inherit the shared SSH/become
@@ -372,7 +389,8 @@ module "dns" {
   instance_records = merge(
     var.enable_linux_bastion ? { "bastion" = local.linux_bastion_private_ip } : {},
     var.enable_windows_bastion ? { "winbastion" = module.bastion_windows[0].private_ip } : {},
-    module.compute_linux.dns_records,
+    module.compute_amazonlinux.dns_records,
+    module.compute_ubuntu.dns_records,
     local.sles_dns_records,
     local.rhel_dns_records,
     module.compute_windows.dns_records,
@@ -403,7 +421,15 @@ locals {
       public_ip   = ""
       username    = "ubuntu"
     }] : [],
-    [for k, d in module.compute_linux.instances_detail : {
+    [for k, d in module.compute_amazonlinux.instances_detail : {
+      name        = d.name
+      instance_id = d.instance_id
+      subnet_id   = d.subnet_id
+      private_ip  = d.private_ip
+      public_ip   = d.public_ip
+      username    = d.username
+    }],
+    [for k, d in module.compute_ubuntu.instances_detail : {
       name        = d.name
       instance_id = d.instance_id
       subnet_id   = d.subnet_id
