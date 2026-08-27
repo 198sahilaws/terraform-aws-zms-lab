@@ -60,6 +60,22 @@ create_kms_key = true
 # A Windows "dc" or "rodc" also gets Domain_Controller=Enabled.
 amazon_linux_server_roles = ["db", "web"]
 ubuntu_server_roles       = ["db", "web"]
+
+# ---- SLES 15 SP7 (optional; off by default) ---------------------------------
+# Same role model as the other Linux pools. Allowed roles: db, web, fileshare,
+# client. Ansible drives these via zypper (group distro_sles).
+enable_sles_compute = false
+sles_server_roles   = ["db", "web"]
+sles_instance_type  = "t3.medium"
+# SLES has no AWS SSM public parameter, so the AMI is discovered by owner + name.
+# Pin an exact image for reproducible builds, or adjust the filter for a
+# different service pack. Verify the owner/pattern for your region with:
+#   aws ec2 describe-images --owners 013907871322 --region eu-west-3 \
+#     --filters 'Name=name,Values=suse-sles-15-sp7-*' \
+#     --query 'reverse(sort_by(Images,&CreationDate))[:5].[Name,ImageId]' --output table
+# sles_ami_id          = "ami-0123456789abcdef0"
+# sles_ami_owners      = ["013907871322"]
+# sles_ami_name_filter = "suse-sles-15-sp7-v*-hvm-ssd-x86_64"
 windows_server_roles      = ["dc", "web"] # e.g. ["dc", "rodc", "web", "fileshare"] for 4
 
 # ---- Linux compute ----------------------------------------------------------

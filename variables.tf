@@ -244,6 +244,55 @@ variable "ubuntu_server_roles" {
   }
 }
 
+#############################
+# SLES compute (optional; disabled by default)
+#############################
+
+variable "enable_sles_compute" {
+  description = "Deploy the SLES 15 SP7 server pool. Default false so existing deployments do not gain SLES hosts on the next apply."
+  type        = bool
+  default     = false
+}
+
+variable "sles_server_roles" {
+  description = "One entry per SLES server (list length = count, 2-10). Lowercase role -> Role tag / role_<value> group. Allowed: db, web, fileshare, client. Only used when enable_sles_compute is true."
+  type        = list(string)
+  default     = ["db", "web"]
+
+  validation {
+    condition     = length(var.sles_server_roles) >= 2 && length(var.sles_server_roles) <= 10
+    error_message = "Provide between 2 and 10 sles_server_roles."
+  }
+  validation {
+    condition     = alltrue([for r in var.sles_server_roles : contains(["db", "web", "fileshare", "client"], r)])
+    error_message = "Allowed SLES roles are: db, web, fileshare, client."
+  }
+}
+
+variable "sles_instance_type" {
+  description = "Instance type for SLES servers."
+  type        = string
+  default     = "t3.medium"
+}
+
+variable "sles_ami_id" {
+  description = "Explicit SLES AMI ID. When set it is used verbatim and the owner/name lookup is skipped. Empty auto-discovers the newest SUSE-published image."
+  type        = string
+  default     = ""
+}
+
+variable "sles_ami_owners" {
+  description = "AWS account IDs publishing the SLES AMIs (SUSE's public-cloud account by default). Verify for your region."
+  type        = list(string)
+  default     = ["013907871322"]
+}
+
+variable "sles_ami_name_filter" {
+  description = "Name glob used to discover the SLES AMI when sles_ami_id is empty."
+  type        = string
+  default     = "suse-sles-15-sp7-v*-hvm-ssd-x86_64"
+}
+
 variable "amazon_linux_ami_ssm_parameter" {
   description = "SSM public parameter resolving to the Amazon Linux AMI."
   type        = string

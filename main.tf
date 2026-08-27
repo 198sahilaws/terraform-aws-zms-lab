@@ -250,6 +250,42 @@ module "compute_linux" {
 }
 
 #############################
+# SLES compute (private; optional)
+#############################
+
+# Separate module rather than a third pool in compute-linux: SLES resolves its AMI
+# by owner/name lookup instead of an SSM public parameter, and keeping it isolated
+# lets it be enabled/disabled without touching the other Linux hosts. It still
+# tags OS=linux, so its instances join os_linux and inherit the shared SSH/become
+# connection settings; Distro=sles selects the zypper-specific group_vars.
+module "compute_sles" {
+  source = "./modules/compute-sles"
+  count  = var.enable_sles_compute ? 1 : 0
+
+  name_prefix          = module.naming.base_name
+  suffix               = local.stack_suffix
+  tags                 = module.naming.tags
+  vpc_id               = module.network.vpc_id
+  vpc_cidr             = module.network.vpc_cidr
+  subnet_ids           = module.network.private_app_subnet_ids
+  key_name             = module.keypair.key_name
+  iam_instance_profile = module.deployment.instance_profile_name
+  kms_key_id           = local.ebs_kms_key_id
+  instance_type        = var.sles_instance_type
+  sles_server_roles    = var.sles_server_roles
+  sles_ami_id          = var.sles_ami_id
+  sles_ami_owners      = var.sles_ami_owners
+  sles_ami_name_filter = var.sles_ami_name_filter
+}
+
+locals {
+  # Resolved once so DNS, outputs and the connection-details file all tolerate
+  # the module being disabled.
+  sles_dns_records      = var.enable_sles_compute ? module.compute_sles[0].dns_records : {}
+  sles_instances_detail = var.enable_sles_compute ? module.compute_sles[0].instances_detail : {}
+}
+
+#############################
 # Windows compute (private)
 #############################
 
@@ -293,6 +329,7 @@ module "dns" {
     var.enable_linux_bastion ? { "bastion" = local.linux_bastion_private_ip } : {},
     var.enable_windows_bastion ? { "winbastion" = module.bastion_windows[0].private_ip } : {},
     module.compute_linux.dns_records,
+    local.sles_dns_records,
     module.compute_windows.dns_records,
     local.ansible_dns_records,
   )
@@ -322,6 +359,14 @@ locals {
       username    = "ubuntu"
     }] : [],
     [for k, d in module.compute_linux.instances_detail : {
+      name        = d.name
+      instance_id = d.instance_id
+      subnet_id   = d.subnet_id
+      private_ip  = d.private_ip
+      public_ip   = d.public_ip
+      username    = d.username
+    }],
+    [for k, d in local.sles_instances_detail : {
       name        = d.name
       instance_id = d.instance_id
       subnet_id   = d.subnet_id
