@@ -24,7 +24,7 @@ output "dns_records" {
 }
 
 output "instances_detail" {
-  description = "Per-instance details (Name, ID, subnet, IPs) for connection summaries."
+  description = "Per-instance details (Name, ID, subnet, AZ, IPs, role) for connection summaries."
   value = {
     for k, i in aws_instance.windows : k => {
       name        = i.tags["Name"]
@@ -33,6 +33,7 @@ output "instances_detail" {
       az          = i.availability_zone
       private_ip  = i.private_ip
       public_ip   = i.public_ip
+      role        = i.tags["Role"]
     }
   }
 }

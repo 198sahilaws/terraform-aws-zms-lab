@@ -403,55 +403,78 @@ module "dns" {
 #############################
 
 locals {
-  # Linux-family hosts: bastion + (optional) control node + Linux servers.
+  # Linux-family hosts: bastion + (optional) control node + every Linux distro.
+  #
+  # EVERY entry must carry the SAME attribute set — concat() requires a uniform
+  # object type. The infrastructure hosts (bastion, control node) have no Distro
+  # or Role tag, so they get synthetic values, and no AZ output exists for them,
+  # so az is "" and the template renders it as "-".
   conn_linux_hosts = concat(
     var.enable_linux_bastion ? [{
       name        = "${module.naming.base_name}-bastion-${local.stack_suffix}"
       instance_id = local.linux_bastion_instance_id
       subnet_id   = module.network.public_subnet_ids[0]
+      az          = ""
       private_ip  = local.linux_bastion_private_ip
       public_ip   = local.linux_bastion_public_ip
       username    = "ubuntu"
+      distro      = "ubuntu"
+      role        = "bastion"
     }] : [],
     var.enable_ansible_control ? [{
       name        = "${module.naming.base_name}-ansible-control-${local.stack_suffix}"
       instance_id = module.ansible_control[0].instance_id
       subnet_id   = module.network.management_subnet_ids[0]
+      az          = ""
       private_ip  = module.ansible_control[0].private_ip
       public_ip   = ""
       username    = "ubuntu"
+      distro      = "ubuntu"
+      role        = "ansible-control"
     }] : [],
     [for k, d in module.compute_amazonlinux.instances_detail : {
       name        = d.name
       instance_id = d.instance_id
       subnet_id   = d.subnet_id
+      az          = d.az
       private_ip  = d.private_ip
       public_ip   = d.public_ip
       username    = d.username
+      distro      = d.distro
+      role        = d.role
     }],
     [for k, d in module.compute_ubuntu.instances_detail : {
       name        = d.name
       instance_id = d.instance_id
       subnet_id   = d.subnet_id
+      az          = d.az
       private_ip  = d.private_ip
       public_ip   = d.public_ip
       username    = d.username
+      distro      = d.distro
+      role        = d.role
     }],
     [for k, d in local.sles_instances_detail : {
       name        = d.name
       instance_id = d.instance_id
       subnet_id   = d.subnet_id
+      az          = d.az
       private_ip  = d.private_ip
       public_ip   = d.public_ip
       username    = d.username
+      distro      = d.distro
+      role        = d.role
     }],
     [for k, d in local.rhel_instances_detail : {
       name        = d.name
       instance_id = d.instance_id
       subnet_id   = d.subnet_id
+      az          = d.az
       private_ip  = d.private_ip
       public_ip   = d.public_ip
       username    = d.username
+      distro      = d.distro
+      role        = d.role
     }],
   )
 
@@ -460,15 +483,19 @@ locals {
       name        = "${module.naming.base_name}-winbastion-${local.stack_suffix}"
       instance_id = module.bastion_windows[0].instance_id
       subnet_id   = module.network.public_subnet_ids[0]
+      az          = ""
       private_ip  = module.bastion_windows[0].private_ip
       public_ip   = module.bastion_windows[0].public_ip
+      role        = "bastion"
     }] : [],
     [for k, d in module.compute_windows.instances_detail : {
       name        = d.name
       instance_id = d.instance_id
       subnet_id   = d.subnet_id
+      az          = d.az
       private_ip  = d.private_ip
       public_ip   = d.public_ip
+      role        = d.role
     }],
   )
 }
@@ -476,11 +503,16 @@ locals {
 resource "local_file" "connection_details" {
   filename = "${path.root}/connection-details.txt"
 
+  # linux_bastion_ip / windows_bastion_ip are passed so the template can print
+  # the RDP/SSH route that ACTUALLY exists. With both bastions disabled the
+  # template falls back to SSM only, instead of naming a host that isn't there.
   content = templatefile("${path.module}/templates/connection-details.tftpl", {
-    region        = var.aws_region
-    ssh_key_path  = module.keypair.private_key_path
-    windows_user  = nonsensitive(var.windows_admin_username)
-    linux_hosts   = local.conn_linux_hosts
-    windows_hosts = local.conn_windows_hosts
+    region             = var.aws_region
+    ssh_key_path       = module.keypair.private_key_path
+    windows_user       = nonsensitive(var.windows_admin_username)
+    linux_hosts        = local.conn_linux_hosts
+    windows_hosts      = local.conn_windows_hosts
+    linux_bastion_ip   = var.enable_linux_bastion ? local.linux_bastion_public_ip : ""
+    windows_bastion_ip = var.enable_windows_bastion ? module.bastion_windows[0].public_ip : ""
   })
 }

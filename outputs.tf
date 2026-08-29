@@ -156,10 +156,12 @@ output "ubuntu_private_ips" {
 
 # Combined view across both distros, keys prefixed so they cannot collide.
 output "linux_private_ips" {
-  description = "Map of host => private IP for every Amazon Linux and Ubuntu instance."
+  description = "Map of host => private IP for every Linux WORKLOAD instance, across all four distros (Amazon Linux, Ubuntu, SLES, RHEL). Excludes the bastion and the Ansible control node — see all_host_private_ips for those."
   value = merge(
     { for k, v in module.compute_amazonlinux.private_ips : "amazon-${k}" => v },
     { for k, v in module.compute_ubuntu.private_ips : "ubuntu-${k}" => v },
+    var.enable_sles_compute ? module.compute_sles[0].private_ips : {},
+    var.enable_rhel_compute ? module.compute_rhel[0].private_ips : {},
   )
 }
 
@@ -210,10 +212,11 @@ output "windows_public_ips" {
 
 # Consolidated view of every host's private and public IP.
 output "all_host_private_ips" {
-  description = "Map of host => private IP for every instance (bastion, Linux, Windows)."
+  description = "Map of host => private IP for every instance in the estate: both bastions, the Ansible control node, all four Linux distros, and Windows."
   value = merge(
     var.enable_linux_bastion ? { bastion = local.linux_bastion_private_ip } : {},
     var.enable_windows_bastion ? { winbastion = module.bastion_windows[0].private_ip } : {},
+    var.enable_ansible_control ? { "ansible-control" = module.ansible_control[0].private_ip } : {},
     { for k, v in module.compute_amazonlinux.private_ips : "amazon-${k}" => v },
     { for k, v in module.compute_ubuntu.private_ips : "ubuntu-${k}" => v },
     var.enable_sles_compute ? module.compute_sles[0].private_ips : {},
