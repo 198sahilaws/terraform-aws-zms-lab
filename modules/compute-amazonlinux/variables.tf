@@ -60,13 +60,13 @@ variable "root_volume_size" {
 }
 
 variable "amazon_linux_server_roles" {
-  description = "One entry per Amazon Linux server (list length = count, 2-10). Lowercase role becomes the Role tag and the role_<value> Ansible group. Allowed: db, web, fileshare, client."
+  description = "One entry per Amazon Linux server (list length = count, 1-10). Lowercase role becomes the Role tag and the role_<value> Ansible group. Allowed: db, web, fileshare, client."
   type        = list(string)
   default     = ["db", "web"]
 
   validation {
-    condition     = length(var.amazon_linux_server_roles) >= 2 && length(var.amazon_linux_server_roles) <= 10
-    error_message = "Provide between 2 and 10 amazon_linux_server_roles."
+    condition     = length(var.amazon_linux_server_roles) >= 1 && length(var.amazon_linux_server_roles) <= 10
+    error_message = "Provide between 1 and 10 amazon_linux_server_roles."
   }
   validation {
     condition     = alltrue([for r in var.amazon_linux_server_roles : contains(["db", "web", "fileshare", "client"], r)])

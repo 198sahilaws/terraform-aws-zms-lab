@@ -79,13 +79,13 @@ variable "root_volume_size" {
 }
 
 variable "windows_server_roles" {
-  description = "One entry per Windows server (list length = count, minimum 2). Each lowercase value becomes the Role tag and the role_<value> inventory group (e.g. [\"dc\", \"web\"]). A server whose role is \"dc\" also gets Domain_Controller=Enabled. Round-robined across AZs by list order."
+  description = "One entry per Windows server (list length = count, 1-10). Each lowercase value becomes the Role tag and the role_<value> inventory group (e.g. [\"dc\", \"web\"]). A server whose role is \"dc\" also gets Domain_Controller=Enabled. Round-robined across AZs by list order."
   type        = list(string)
   default     = ["dc", "web"]
 
   validation {
-    condition     = length(var.windows_server_roles) >= 2
-    error_message = "Provide at least 2 windows_server_roles (always deploy two or more Windows servers)."
+    condition     = length(var.windows_server_roles) >= 1 && length(var.windows_server_roles) <= 10
+    error_message = "Provide between 1 and 10 windows_server_roles."
   }
 }
 

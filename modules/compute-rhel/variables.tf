@@ -67,18 +67,18 @@ variable "root_volume_size" {
 #############################
 # Per-major-version role lists
 #############################
-# An EMPTY list means that major version is not deployed. A non-empty list must
-# contain 2-10 entries, matching the estate-wide minimum-two rule. This lets you
-# run any combination of RHEL 8 / 9 / 10 without extra enable flags.
+# An EMPTY list means that major version is not deployed; otherwise 1-10 entries,
+# one per server. This lets you run any combination of RHEL 8 / 9 / 10 without
+# extra enable flags.
 
 variable "rhel8_server_roles" {
-  description = "One entry per RHEL 8 server. Empty = do not deploy RHEL 8; otherwise 2-10 entries. Allowed roles: db, web, fileshare, client."
+  description = "One entry per RHEL 8 server. Empty = do not deploy RHEL 8; otherwise 1-10 entries. Allowed roles: db, web, fileshare, client."
   type        = list(string)
   default     = []
 
   validation {
-    condition     = length(var.rhel8_server_roles) == 0 || (length(var.rhel8_server_roles) >= 2 && length(var.rhel8_server_roles) <= 10)
-    error_message = "rhel8_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
+    condition     = length(var.rhel8_server_roles) == 0 || (length(var.rhel8_server_roles) >= 1 && length(var.rhel8_server_roles) <= 10)
+    error_message = "rhel8_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
     condition     = alltrue([for r in var.rhel8_server_roles : contains(["db", "web", "fileshare", "client"], r)])
@@ -87,13 +87,13 @@ variable "rhel8_server_roles" {
 }
 
 variable "rhel9_server_roles" {
-  description = "One entry per RHEL 9 server. Empty = do not deploy RHEL 9; otherwise 2-10 entries. Allowed roles: db, web, fileshare, client."
+  description = "One entry per RHEL 9 server. Empty = do not deploy RHEL 9; otherwise 1-10 entries. Allowed roles: db, web, fileshare, client."
   type        = list(string)
   default     = []
 
   validation {
-    condition     = length(var.rhel9_server_roles) == 0 || (length(var.rhel9_server_roles) >= 2 && length(var.rhel9_server_roles) <= 10)
-    error_message = "rhel9_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
+    condition     = length(var.rhel9_server_roles) == 0 || (length(var.rhel9_server_roles) >= 1 && length(var.rhel9_server_roles) <= 10)
+    error_message = "rhel9_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
     condition     = alltrue([for r in var.rhel9_server_roles : contains(["db", "web", "fileshare", "client"], r)])
@@ -102,13 +102,13 @@ variable "rhel9_server_roles" {
 }
 
 variable "rhel10_server_roles" {
-  description = "One entry per RHEL 10 server. Empty = do not deploy RHEL 10; otherwise 2-10 entries. Allowed roles: db, web, fileshare, client."
+  description = "One entry per RHEL 10 server. Empty = do not deploy RHEL 10; otherwise 1-10 entries. Allowed roles: db, web, fileshare, client."
   type        = list(string)
   default     = []
 
   validation {
-    condition     = length(var.rhel10_server_roles) == 0 || (length(var.rhel10_server_roles) >= 2 && length(var.rhel10_server_roles) <= 10)
-    error_message = "rhel10_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
+    condition     = length(var.rhel10_server_roles) == 0 || (length(var.rhel10_server_roles) >= 1 && length(var.rhel10_server_roles) <= 10)
+    error_message = "rhel10_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
     condition     = alltrue([for r in var.rhel10_server_roles : contains(["db", "web", "fileshare", "client"], r)])

@@ -221,13 +221,13 @@ variable "ubuntu_instance_type" {
 }
 
 variable "amazon_linux_server_roles" {
-  description = "One entry per Amazon Linux server (list length = count, 2-10). Lowercase canonical role becomes the Role tag and the role_<value> Ansible group. Allowed Linux roles: db, web, fileshare, client. e.g. [\"db\", \"web\"]."
+  description = "One entry per Amazon Linux server (list length = count, 1-10). Lowercase canonical role becomes the Role tag and the role_<value> Ansible group. Allowed Linux roles: db, web, fileshare, client. e.g. [\"db\", \"web\"]."
   type        = list(string)
   default     = ["db", "web"]
 
   validation {
-    condition     = length(var.amazon_linux_server_roles) >= 2 && length(var.amazon_linux_server_roles) <= 10
-    error_message = "Provide between 2 and 10 amazon_linux_server_roles."
+    condition     = length(var.amazon_linux_server_roles) >= 1 && length(var.amazon_linux_server_roles) <= 10
+    error_message = "Provide between 1 and 10 amazon_linux_server_roles."
   }
   validation {
     condition     = alltrue([for r in var.amazon_linux_server_roles : contains(["db", "web", "fileshare", "client"], r)])
@@ -236,13 +236,13 @@ variable "amazon_linux_server_roles" {
 }
 
 variable "ubuntu_server_roles" {
-  description = "One entry per Ubuntu server (list length = count, 2-10). Lowercase canonical role -> Role tag / role_<value> group. Allowed Linux roles: db, web, fileshare, client. e.g. [\"db\", \"web\"]."
+  description = "One entry per Ubuntu server (list length = count, 1-10). Lowercase canonical role -> Role tag / role_<value> group. Allowed Linux roles: db, web, fileshare, client. e.g. [\"db\", \"web\"]."
   type        = list(string)
   default     = ["db", "web"]
 
   validation {
-    condition     = length(var.ubuntu_server_roles) >= 2 && length(var.ubuntu_server_roles) <= 10
-    error_message = "Provide between 2 and 10 ubuntu_server_roles."
+    condition     = length(var.ubuntu_server_roles) >= 1 && length(var.ubuntu_server_roles) <= 10
+    error_message = "Provide between 1 and 10 ubuntu_server_roles."
   }
   validation {
     condition     = alltrue([for r in var.ubuntu_server_roles : contains(["db", "web", "fileshare", "client"], r)])
@@ -261,13 +261,13 @@ variable "enable_sles_compute" {
 }
 
 variable "sles15_server_roles" {
-  description = "One entry per SLES 15 SP7 server. Empty = not deployed; otherwise 2-10 entries. Allowed: db, web, fileshare, client."
+  description = "One entry per SLES 15 SP7 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, fileshare, client."
   type        = list(string)
   default     = ["db", "web"]
 
   validation {
-    condition     = length(var.sles15_server_roles) == 0 || (length(var.sles15_server_roles) >= 2 && length(var.sles15_server_roles) <= 10)
-    error_message = "sles15_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
+    condition     = length(var.sles15_server_roles) == 0 || (length(var.sles15_server_roles) >= 1 && length(var.sles15_server_roles) <= 10)
+    error_message = "sles15_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
     condition     = alltrue([for r in var.sles15_server_roles : contains(["db", "web", "fileshare", "client"], r)])
@@ -276,13 +276,13 @@ variable "sles15_server_roles" {
 }
 
 variable "sles16_server_roles" {
-  description = "One entry per SLES 16 server. Empty = not deployed; otherwise 2-10 entries. Allowed: db, web, fileshare, client."
+  description = "One entry per SLES 16 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, fileshare, client."
   type        = list(string)
   default     = []
 
   validation {
-    condition     = length(var.sles16_server_roles) == 0 || (length(var.sles16_server_roles) >= 2 && length(var.sles16_server_roles) <= 10)
-    error_message = "sles16_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
+    condition     = length(var.sles16_server_roles) == 0 || (length(var.sles16_server_roles) >= 1 && length(var.sles16_server_roles) <= 10)
+    error_message = "sles16_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
     condition     = alltrue([for r in var.sles16_server_roles : contains(["db", "web", "fileshare", "client"], r)])
@@ -343,13 +343,13 @@ variable "enable_rhel_compute" {
 }
 
 variable "rhel8_server_roles" {
-  description = "One entry per RHEL 8 server. Empty = not deployed; otherwise 2-10 entries. Allowed: db, web, fileshare, client."
+  description = "One entry per RHEL 8 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, fileshare, client."
   type        = list(string)
   default     = []
 
   validation {
-    condition     = length(var.rhel8_server_roles) == 0 || (length(var.rhel8_server_roles) >= 2 && length(var.rhel8_server_roles) <= 10)
-    error_message = "rhel8_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
+    condition     = length(var.rhel8_server_roles) == 0 || (length(var.rhel8_server_roles) >= 1 && length(var.rhel8_server_roles) <= 10)
+    error_message = "rhel8_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
     condition     = alltrue([for r in var.rhel8_server_roles : contains(["db", "web", "fileshare", "client"], r)])
@@ -358,13 +358,13 @@ variable "rhel8_server_roles" {
 }
 
 variable "rhel9_server_roles" {
-  description = "One entry per RHEL 9 server. Empty = not deployed; otherwise 2-10 entries. Allowed: db, web, fileshare, client."
+  description = "One entry per RHEL 9 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, fileshare, client."
   type        = list(string)
   default     = ["db", "web"]
 
   validation {
-    condition     = length(var.rhel9_server_roles) == 0 || (length(var.rhel9_server_roles) >= 2 && length(var.rhel9_server_roles) <= 10)
-    error_message = "rhel9_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
+    condition     = length(var.rhel9_server_roles) == 0 || (length(var.rhel9_server_roles) >= 1 && length(var.rhel9_server_roles) <= 10)
+    error_message = "rhel9_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
     condition     = alltrue([for r in var.rhel9_server_roles : contains(["db", "web", "fileshare", "client"], r)])
@@ -373,13 +373,13 @@ variable "rhel9_server_roles" {
 }
 
 variable "rhel10_server_roles" {
-  description = "One entry per RHEL 10 server. Empty = not deployed; otherwise 2-10 entries. Allowed: db, web, fileshare, client."
+  description = "One entry per RHEL 10 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, fileshare, client."
   type        = list(string)
   default     = []
 
   validation {
-    condition     = length(var.rhel10_server_roles) == 0 || (length(var.rhel10_server_roles) >= 2 && length(var.rhel10_server_roles) <= 10)
-    error_message = "rhel10_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
+    condition     = length(var.rhel10_server_roles) == 0 || (length(var.rhel10_server_roles) >= 1 && length(var.rhel10_server_roles) <= 10)
+    error_message = "rhel10_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
     condition     = alltrue([for r in var.rhel10_server_roles : contains(["db", "web", "fileshare", "client"], r)])
@@ -458,13 +458,13 @@ variable "windows_instance_type" {
 }
 
 variable "windows_server_roles" {
-  description = "One entry per Windows server (list length = count, 2-10). Lowercase canonical role -> Role tag / role_<value> group; a \"dc\" or \"rodc\" role also gets Domain_Controller=Enabled. Allowed Windows roles: dc, rodc, fileshare, web, client. Must include at least one \"dc\". e.g. [\"dc\", \"web\"]."
+  description = "One entry per Windows server (list length = count, 1-10). Lowercase canonical role -> Role tag / role_<value> group; a \"dc\" or \"rodc\" role also gets Domain_Controller=Enabled. Allowed Windows roles: dc, rodc, fileshare, web, client. Must include at least one \"dc\". e.g. [\"dc\", \"web\"]."
   type        = list(string)
   default     = ["dc", "web"]
 
   validation {
-    condition     = length(var.windows_server_roles) >= 2 && length(var.windows_server_roles) <= 10
-    error_message = "Provide between 2 and 10 windows_server_roles."
+    condition     = length(var.windows_server_roles) >= 1 && length(var.windows_server_roles) <= 10
+    error_message = "Provide between 1 and 10 windows_server_roles."
   }
   validation {
     condition     = alltrue([for r in var.windows_server_roles : contains(["dc", "rodc", "fileshare", "web", "client"], r)])

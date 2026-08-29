@@ -62,18 +62,18 @@ variable "root_volume_size" {
 #############################
 # Per-major-release role lists
 #############################
-# An EMPTY list means that release is not deployed. A non-empty list must contain
-# 2-10 entries, matching the estate-wide minimum-two rule. This lets you run
-# SLES 15 only, SLES 16 only, or both, without extra enable flags.
+# An EMPTY list means that release is not deployed; otherwise 1-10 entries, one
+# per server. This lets you run SLES 15 only, SLES 16 only, or both, without
+# extra enable flags.
 
 variable "sles15_server_roles" {
-  description = "One entry per SLES 15 server. Empty = do not deploy SLES 15; otherwise 2-10 entries. Allowed roles: db, web, fileshare, client."
+  description = "One entry per SLES 15 server. Empty = do not deploy SLES 15; otherwise 1-10 entries. Allowed roles: db, web, fileshare, client."
   type        = list(string)
   default     = []
 
   validation {
-    condition     = length(var.sles15_server_roles) == 0 || (length(var.sles15_server_roles) >= 2 && length(var.sles15_server_roles) <= 10)
-    error_message = "sles15_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
+    condition     = length(var.sles15_server_roles) == 0 || (length(var.sles15_server_roles) >= 1 && length(var.sles15_server_roles) <= 10)
+    error_message = "sles15_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
     condition     = alltrue([for r in var.sles15_server_roles : contains(["db", "web", "fileshare", "client"], r)])
@@ -82,13 +82,13 @@ variable "sles15_server_roles" {
 }
 
 variable "sles16_server_roles" {
-  description = "One entry per SLES 16 server. Empty = do not deploy SLES 16; otherwise 2-10 entries. Allowed roles: db, web, fileshare, client."
+  description = "One entry per SLES 16 server. Empty = do not deploy SLES 16; otherwise 1-10 entries. Allowed roles: db, web, fileshare, client."
   type        = list(string)
   default     = []
 
   validation {
-    condition     = length(var.sles16_server_roles) == 0 || (length(var.sles16_server_roles) >= 2 && length(var.sles16_server_roles) <= 10)
-    error_message = "sles16_server_roles must be empty (not deployed) or contain between 2 and 10 entries."
+    condition     = length(var.sles16_server_roles) == 0 || (length(var.sles16_server_roles) >= 1 && length(var.sles16_server_roles) <= 10)
+    error_message = "sles16_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
     condition     = alltrue([for r in var.sles16_server_roles : contains(["db", "web", "fileshare", "client"], r)])

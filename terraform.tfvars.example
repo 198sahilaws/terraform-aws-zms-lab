@@ -109,7 +109,7 @@ enable_windows_bastion = false # Windows Server jump host, RDP
 #      Ansible inventory group role_<value> — that is what selects the playbooks
 #      applied to it.
 #    * Servers are round-robined across availability_zones in list order.
-#    * 2-10 entries per list.
+#    * 1-10 entries per list. Optional distros may also be EMPTY (not deployed).
 #
 #  ALLOWED ROLES
 #    Linux (all distros) : db, web, fileshare, client

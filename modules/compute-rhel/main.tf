@@ -49,7 +49,7 @@ locals {
   # enable_rhel_compute = true with rhel8/9/10 all unset). Without this guard
   # `merge()` fails at plan time with "Not enough function arguments".
   # Single-version modules (compute-amazonlinux, compute-ubuntu) cannot hit this,
-  # because their role list is validated to hold at least two entries.
+  # because their role list is validated to hold at least one entry.
   instances = length(local.pool_maps) > 0 ? merge(local.pool_maps...) : {}
 
   # Resolved AMI per pool: explicit ID wins, else the discovered image.
