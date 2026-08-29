@@ -7,9 +7,8 @@
  Windows bastion: ${ windows_bastion_ip != "" ? windows_bastion_ip : "(not deployed)" }
 
  FILE COPY NOTES
-   * Every scp example below UPLOADS ./localfile to /tmp on the host.
-     To DOWNLOAD instead, swap the two path arguments.
-   * Add -r to copy a directory.
+   * scp examples UPLOAD ./localfile to the host. To DOWNLOAD, swap the two
+     path arguments. Add -r for a directory.
    * The SSM ProxyCommand form needs the AWS CLI Session Manager plugin:
      https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html
 ================================================================
@@ -24,21 +23,26 @@ Instance ID:    ${h.instance_id}
 Subnet / AZ:    ${h.subnet_id}  ${ h.az != "" ? h.az : "-" }
 Private IP:     ${h.private_ip}
 Public IP:      ${ h.public_ip != "" ? h.public_ip : "(none - private)" }
-%{ if h.public_ip != "" ~}
-Command to ssh: ssh -i ${ssh_key_path} ${h.username}@${h.public_ip}
-Copy a file:    scp -i ${ssh_key_path} ./localfile ${h.username}@${h.public_ip}:/tmp/
-%{ else ~}
+Tags:           ${ join(", ", [for k, v in h.tags : "${k}:${v}"]) }
+
+SSH & SCP Commands:
+    -- ssh -i ${ssh_key_path} ${h.username}@${ h.public_ip != "" ? h.public_ip : h.private_ip }
+    -- scp -i ${ssh_key_path} ./localfile ${h.username}@${ h.public_ip != "" ? h.public_ip : h.private_ip }:/home/${h.username}/
+%{ if h.public_ip == "" ~}
 %{ if linux_bastion_ip != "" ~}
-Command to ssh: ssh -i ${ssh_key_path} -J ubuntu@${linux_bastion_ip} ${h.username}@${h.private_ip}
-Copy a file:    scp -i ${ssh_key_path} -o ProxyJump=ubuntu@${linux_bastion_ip} ./localfile ${h.username}@${h.private_ip}:/tmp/
+    (private host - the two commands above need the bastion hop below)
+
+Via bastion:    ssh -i ${ssh_key_path} -J ubuntu@${linux_bastion_ip} ${h.username}@${h.private_ip}
+Copy a file:    scp -i ${ssh_key_path} -o ProxyJump=ubuntu@${linux_bastion_ip} ./localfile ${h.username}@${h.private_ip}:/home/${h.username}/
 %{ else ~}
-Command to ssh: aws ssm start-session --target ${h.instance_id} --region ${region}
-                (no Linux bastion deployed - use SSM Session Manager)
-Copy a file:    scp -i ${ssh_key_path} -o ProxyCommand="aws ssm start-session --target ${h.instance_id} --region ${region} --document-name AWS-StartSSHSession --parameters portNumber=%p" ./localfile ${h.username}@${h.instance_id}:/tmp/
-                or port-forward in one terminal:
-                  aws ssm start-session --target ${h.instance_id} --region ${region} --document-name AWS-StartPortForwardingSession --parameters '{"portNumber":["22"],"localPortNumber":["2222"]}'
-                then in another:
-                  scp -i ${ssh_key_path} -P 2222 ./localfile ${h.username}@localhost:/tmp/
+    (private host, no Linux bastion - the two commands above only work from
+     inside the VPC; from outside use Session Manager below)
+
+Session Manager: aws ssm start-session --target ${h.instance_id} --region ${region}
+Copy a file:    scp -i ${ssh_key_path} -o ProxyCommand="aws ssm start-session --target ${h.instance_id} --region ${region} --document-name AWS-StartSSHSession --parameters portNumber=%p" ./localfile ${h.username}@${h.instance_id}:/home/${h.username}/
+
+or port-forward in one terminal:  aws ssm start-session --target ${h.instance_id} --region ${region} --document-name AWS-StartPortForwardingSession --parameters '{"portNumber":["22"],"localPortNumber":["2222"]}'
+then in another:                  scp -i ${ssh_key_path} -P 2222 ./localfile ${h.username}@localhost:/home/${h.username}/
 %{ endif ~}
 %{ endif ~}
 
@@ -53,16 +57,11 @@ Instance ID:    ${h.instance_id}
 Subnet / AZ:    ${h.subnet_id}  ${ h.az != "" ? h.az : "-" }
 Private IP:     ${h.private_ip}
 Public IP:      ${ h.public_ip != "" ? h.public_ip : "(none - private)" }
-%{ if h.public_ip != "" ~}
-RDP Details:    Host ${h.public_ip}  Port 3389   User: ${windows_user}
+Tags:           ${ join(", ", [for k, v in h.tags : "${k}:${v}"]) }
+
+RDP Details:    Host ${ h.public_ip != "" ? h.public_ip : h.private_ip }  Port 3389   User: ${windows_user}
                 Password: see windows_admin_password (tfvars / TF_VAR_windows_admin_password)
-Copy a file:    Easiest is RDP drive redirection - in mstsc: Local Resources > More > Drives,
-                then your drive appears on the host as \\tsclient\C
-                From Linux/macOS with xfreerdp:
-                  xfreerdp /v:${h.public_ip} /u:${windows_user} /drive:home,$HOME
-%{ else ~}
-RDP Details:    Host ${h.private_ip}  Port 3389   User: ${windows_user}
-                Password: see windows_admin_password (tfvars / TF_VAR_windows_admin_password)
+%{ if h.public_ip == "" ~}
                 Private host - reach it one of these ways:
 %{ if windows_bastion_ip != "" ~}
                   - RDP to the Windows bastion ${windows_bastion_ip}, then RDP on to ${h.private_ip}
@@ -72,6 +71,7 @@ RDP Details:    Host ${h.private_ip}  Port 3389   User: ${windows_user}
                     then RDP to localhost:3389
 %{ endif ~}
                   - SSM port-forward: aws ssm start-session --target ${h.instance_id} --region ${region} --document-name AWS-StartPortForwardingSession --parameters '{"portNumber":["3389"],"localPortNumber":["3389"]}'
+%{ endif ~}
 Copy a file:    Windows Server has no sshd by default, so scp does NOT work. Options:
                   - RDP drive redirection: in mstsc go Local Resources > More > Drives,
                     connect, then copy from \\tsclient\C on the host. Simplest for one-offs.
@@ -83,10 +83,8 @@ Copy a file:    Windows Server has no sshd by default, so scp does NOT work. Opt
                   - Let Ansible push it - the control node already holds WinRM creds:
                     ansible ${h.name} -m ansible.windows.win_copy -a "src=./localfile dest=C:\Temp\"
                     This is the supported path for anything repeatable.
-                  NOTE: do NOT try to port-forward SMB over SSM - the Windows SMB
-                  client always binds local port 445, so it cannot use a forwarded
-                  port. Use one of the three options above.
-%{ endif ~}
+                NOTE: do NOT try to port-forward SMB over SSM - the Windows SMB
+                client always binds local port 445, so it cannot use a forwarded port.
 
 %{ endfor ~}
 ================================================================

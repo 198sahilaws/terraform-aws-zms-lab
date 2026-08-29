@@ -33,6 +33,7 @@ output "instances_detail" {
   value = {
     for k, i in aws_instance.amazonlinux : k => {
       name        = i.tags["Name"]
+      tags        = i.tags
       instance_id = i.id
       subnet_id   = i.subnet_id
       az          = i.availability_zone

@@ -412,6 +412,7 @@ locals {
   conn_linux_hosts = concat(
     var.enable_linux_bastion ? [{
       name        = "${module.naming.base_name}-bastion-${local.stack_suffix}"
+      tags        = merge(module.naming.tags, { Name = "${module.naming.base_name}-bastion-${local.stack_suffix}", Role = "bastion" })
       instance_id = local.linux_bastion_instance_id
       subnet_id   = module.network.public_subnet_ids[0]
       az          = ""
@@ -423,6 +424,7 @@ locals {
     }] : [],
     var.enable_ansible_control ? [{
       name        = "${module.naming.base_name}-ansible-control-${local.stack_suffix}"
+      tags        = merge(module.naming.tags, { Name = "${module.naming.base_name}-ansible-control-${local.stack_suffix}", Role = "ansible-control" })
       instance_id = module.ansible_control[0].instance_id
       subnet_id   = module.network.management_subnet_ids[0]
       az          = ""
@@ -434,6 +436,7 @@ locals {
     }] : [],
     [for k, d in module.compute_amazonlinux.instances_detail : {
       name        = d.name
+      tags        = d.tags
       instance_id = d.instance_id
       subnet_id   = d.subnet_id
       az          = d.az
@@ -445,6 +448,7 @@ locals {
     }],
     [for k, d in module.compute_ubuntu.instances_detail : {
       name        = d.name
+      tags        = d.tags
       instance_id = d.instance_id
       subnet_id   = d.subnet_id
       az          = d.az
@@ -456,6 +460,7 @@ locals {
     }],
     [for k, d in local.sles_instances_detail : {
       name        = d.name
+      tags        = d.tags
       instance_id = d.instance_id
       subnet_id   = d.subnet_id
       az          = d.az
@@ -467,6 +472,7 @@ locals {
     }],
     [for k, d in local.rhel_instances_detail : {
       name        = d.name
+      tags        = d.tags
       instance_id = d.instance_id
       subnet_id   = d.subnet_id
       az          = d.az
@@ -481,6 +487,7 @@ locals {
   conn_windows_hosts = concat(
     var.enable_windows_bastion ? [{
       name        = "${module.naming.base_name}-winbastion-${local.stack_suffix}"
+      tags        = merge(module.naming.tags, { Name = "${module.naming.base_name}-winbastion-${local.stack_suffix}", Role = "bastion" })
       instance_id = module.bastion_windows[0].instance_id
       subnet_id   = module.network.public_subnet_ids[0]
       az          = ""
@@ -490,6 +497,7 @@ locals {
     }] : [],
     [for k, d in module.compute_windows.instances_detail : {
       name        = d.name
+      tags        = d.tags
       instance_id = d.instance_id
       subnet_id   = d.subnet_id
       az          = d.az
