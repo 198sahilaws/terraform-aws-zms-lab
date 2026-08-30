@@ -149,6 +149,12 @@ variable "store_private_key_in_ssm" {
   default     = false
 }
 
+variable "private_key_path" {
+  description = "Directory to write the generated .pem into. EMPTY = the Terraform root directory. Set this to a LOCAL disk path when the project lives on Google Drive, OneDrive, Dropbox, a network share or a FAT/exFAT volume: those filesystems cannot store NTFS/Unix permissions, so OpenSSH will reject the key with \"permissions are too open\". Example: \"C:/Users/you/.ssh\" or \"/home/you/.ssh\"."
+  type        = string
+  default     = ""
+}
+
 #############################
 # Encryption
 #############################

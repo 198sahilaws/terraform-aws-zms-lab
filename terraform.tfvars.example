@@ -218,6 +218,20 @@ windows_bastion_instance_type = "t3.medium" # Windows bastion
 # store_private_key_in_ssm = false  # also store the generated key in SSM Parameter Store
 # map_public_ip_on_launch  = true   # auto-assign public IPs in the public subnets
 
+# WHERE THE GENERATED .pem IS WRITTEN. Empty = the Terraform root directory.
+#
+# SET THIS IF THE PROJECT LIVES ON A SYNCED OR NETWORK DRIVE. Google Drive
+# (G:\My Drive\...), OneDrive, Dropbox, SMB/UNC shares and FAT/exFAT volumes
+# cannot store NTFS or Unix file permissions, so:
+#   * terraform prints a warning (the apply still succeeds - the key pair is
+#     created in AWS and the control node reads its copy from Secrets Manager)
+#   * but OpenSSH on THIS machine will refuse the key as "too open", so direct
+#     ssh/scp will not work until the key sits on a local disk.
+# Point it at a local path to avoid that entirely. Forward slashes are fine on
+# Windows.
+# private_key_path = "C:/Users/you/.ssh"
+# private_key_path = "/home/you/.ssh"
+
 
 ###############################################################################
 # 9. WINDOWS ADMINISTRATOR ACCOUNT

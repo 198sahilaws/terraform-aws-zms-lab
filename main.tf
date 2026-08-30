@@ -95,11 +95,12 @@ module "network" {
 module "keypair" {
   source = "./modules/keypair"
 
-  name_prefix  = module.naming.base_name
-  suffix       = local.stack_suffix
-  key_name     = var.key_pair_name
-  tags         = module.naming.tags
-  store_in_ssm = var.store_private_key_in_ssm
+  name_prefix      = module.naming.base_name
+  suffix           = local.stack_suffix
+  key_name         = var.key_pair_name
+  tags             = module.naming.tags
+  store_in_ssm     = var.store_private_key_in_ssm
+  private_key_path = var.private_key_path
 }
 
 #############################
