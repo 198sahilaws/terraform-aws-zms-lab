@@ -557,13 +557,6 @@ variable "populate_ansible_secret" {
   default     = true
 }
 
-variable "provision_key" {
-  description = "Arbitrary provisioning nonce (also the ZMS Enforcer nonce) stored in the consolidated secret under 'provision_key'. Override via tfvars / TF_VAR_provision_key for real values."
-  type        = string
-  sensitive   = true
-  default     = "4|prod.zpath.net|1IcW2jdD3L1H6nk7FGniTJBzVm/gjIGk7GerjyW6NqQjhy2B7X+c//QG7GRqGZuIW6gfi7p7QIEHwHhCkEHc6YYfzoBWgbzKqpyWqEmLFvQew5EHM+ehID4UnwD02dJotI79PCG2YvsIX0xrnNP59WaEN3+et3R3uiMLSqBM8D7y5CDRiMTerVqAd9Yw5aYfVS8YW8Qdyie6xVPF2AtNhk2/wZxbxP8VJTo2C9dOvdblFwy/oF4Z2C6oDTf0RmF/seUOcKB60WhheLolEeK8gCJgtaicwXSkKpOdRjJj36f8oeWf0sw2IL2LCYW672Hw8wHs5DyJyWv5GaeIwO6ODOe+PaOBCHmq7cTzstpvKIDKA73y8P7RYWCIoUlnazWO|288263465653501953|1"
-}
-
 # Additional credentials folded into the single consolidated secret. All
 # sensitive, all default to empty — set them in terraform.tfvars (or via
 # TF_VAR_*) for the playbooks that need them.

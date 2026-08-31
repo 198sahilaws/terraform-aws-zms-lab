@@ -36,13 +36,6 @@ variable "winrm_password" {
   sensitive   = true
 }
 
-variable "provision_key" {
-  description = "Arbitrary provisioning nonce (also used as the ZMS Enforcer nonce) stored under the provision_key key of the consolidated secret."
-  type        = string
-  default     = ""
-  sensitive   = true
-}
-
 variable "dsrm_password" {
   description = "AD DS DSRM / safe-mode password (windows-adds) stored under dsrm_password."
   type        = string

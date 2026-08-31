@@ -131,7 +131,6 @@ module "secrets" {
   ssh_private_key      = module.keypair.private_key_pem
   winrm_username       = var.windows_admin_username
   winrm_password       = var.windows_admin_password
-  provision_key        = var.provision_key
   dsrm_password        = var.dsrm_password
   domain_join_username = var.domain_join_username
   domain_join_password = var.domain_join_password

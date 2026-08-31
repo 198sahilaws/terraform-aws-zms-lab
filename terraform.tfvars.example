@@ -269,7 +269,6 @@ populate_ansible_secret = true
 #     All optional (default empty) — prefer TF_VAR_* env vars over committing.
 ###############################################################################
 
-# provision_key        = "4|prod.zpath.net|...|1"  # ZMS Enforcer nonce
 # dsrm_password        = "..."                     # windows-adds (AD safe-mode)
 # domain_join_username = "ALCOR\\joinadmin"        # windows-domain-join / windows-rodc
 # domain_join_password = "..."                     # windows-domain-join / windows-rodc

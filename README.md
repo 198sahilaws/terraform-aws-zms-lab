@@ -438,7 +438,6 @@ Ansible credentials:
   "ssh_private_key": "<PEM>",
   "winrm_username": "...",
   "winrm_password": "...",
-  "provision_key": "<ZMS/provisioning nonce>",
   "dsrm_password": "...",
   "domain_join_username": "ALCOR\\joinadmin",
   "domain_join_password": "...",
@@ -449,9 +448,8 @@ Ansible credentials:
 **Every Ansible playbook reads this one secret** (via `ansible_credentials.<key>`) — no
 per-playbook secret IDs. `ssh_private_key` is mirrored from the generated key pair and
 the WinRM fields from `windows_admin_username`/`windows_admin_password`; the rest are
-driven by `terraform.tfvars` (`provision_key`, `dsrm_password`, `domain_join_username`,
-`domain_join_password`, `mysql_root_password`) and default to empty. `provision_key`
-doubles as the ZMS Enforcer nonce. The secret **name** is fed to the control node at
+driven by `terraform.tfvars` (`dsrm_password`, `domain_join_username`,
+`domain_join_password`, `mysql_root_password`) and default to empty. The secret **name** is fed to the control node at
 deploy time via the injected `ANSIBLE_SECRET_NAME`. `populate_ansible_secret` (default
 `true`) writes the value; set it `false` to create an empty container and set the JSON
 out of band. `recovery_window_in_days` (default 7) controls delete behaviour.
