@@ -8,8 +8,8 @@
 #      module.compute_linux.aws_instance.linux["ubuntu-1"]
 #
 #  They now live in their own modules with per-module keys:
-#      module.compute_amazonlinux.aws_instance.amazonlinux["1"]
-#      module.compute_ubuntu.aws_instance.ubuntu["1"]
+#      module.compute_amazonlinux[0].aws_instance.amazonlinux["1"]
+#      module.compute_ubuntu[0].aws_instance.ubuntu["1"]
 #
 #  Terraform treats a changed resource address as "destroy the old, create the
 #  new". WITHOUT this file, `terraform apply` would DESTROY AND REBUILD every
@@ -40,7 +40,7 @@
 #  ALTERNATIVE: if you would rather not keep this file at all, run the
 #  equivalent CLI commands once and skip straight to step 3:
 #    terraform state mv 'module.compute_linux.aws_instance.linux["amazon-1"]' \
-#                       'module.compute_amazonlinux.aws_instance.amazonlinux["1"]'
+#                       'module.compute_amazonlinux[0].aws_instance.amazonlinux["1"]'
 #    ...one per instance...
 #
 #  NOT MIGRATED ON PURPOSE: the old shared security group
@@ -52,26 +52,26 @@
 # --- Amazon Linux ------------------------------------------------------------
 moved {
   from = module.compute_linux.aws_instance.linux["amazon-1"]
-  to   = module.compute_amazonlinux.aws_instance.amazonlinux["1"]
+  to   = module.compute_amazonlinux[0].aws_instance.amazonlinux["1"]
 }
 
 moved {
   from = module.compute_linux.aws_instance.linux["amazon-2"]
-  to   = module.compute_amazonlinux.aws_instance.amazonlinux["2"]
+  to   = module.compute_amazonlinux[0].aws_instance.amazonlinux["2"]
 }
 
 # --- Ubuntu ------------------------------------------------------------------
 moved {
   from = module.compute_linux.aws_instance.linux["ubuntu-1"]
-  to   = module.compute_ubuntu.aws_instance.ubuntu["1"]
+  to   = module.compute_ubuntu[0].aws_instance.ubuntu["1"]
 }
 
 moved {
   from = module.compute_linux.aws_instance.linux["ubuntu-2"]
-  to   = module.compute_ubuntu.aws_instance.ubuntu["2"]
+  to   = module.compute_ubuntu[0].aws_instance.ubuntu["2"]
 }
 
 moved {
   from = module.compute_linux.aws_instance.linux["ubuntu-3"]
-  to   = module.compute_ubuntu.aws_instance.ubuntu["3"]
+  to   = module.compute_ubuntu[0].aws_instance.ubuntu["3"]
 }

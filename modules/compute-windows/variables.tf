@@ -84,8 +84,15 @@ variable "windows_server_roles" {
   default     = ["dc", "web"]
 
   validation {
-    condition     = length(var.windows_server_roles) >= 1 && length(var.windows_server_roles) <= 10
-    error_message = "Provide between 1 and 10 windows_server_roles."
+    condition     = length(var.windows_server_roles) <= 10
+    error_message = "windows_server_roles must contain at most 10 entries."
+  }
+
+  validation {
+    # The forest-root DC must be instance 1: windows-adds.yml builds the forest
+    # on role_dc and every later Windows play assumes that domain exists.
+    condition     = length(var.windows_server_roles) == 0 || var.windows_server_roles[0] == "dc"
+    error_message = "The FIRST entry of windows_server_roles must be \"dc\"."
   }
 }
 

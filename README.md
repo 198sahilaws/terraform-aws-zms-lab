@@ -409,12 +409,25 @@ local admin account from `windows_admin_username`/`windows_admin_password`, and 
 up a WinRM HTTPS listener (self-signed cert).
 
 Every instance carries the discovery tags **`OS`** (`linux`/`windows`), **`Role`** (the
-lowercase value you assigned), and **`Environment`** (from the standard tag set). At
-least **two** of each OS are always deployed (list length ≥ 2). A Windows server whose
-role is **`dc`** additionally carries **`Domain_Controller = Enabled`**. Linux instances
-also carry a **`Distro`** tag (`amazon` / `ubuntu`) — this drives the SSH login user in
-Ansible (`amazon` → `ec2-user`, `ubuntu` → `ubuntu`), since `Role` no longer encodes the
-OS flavor.
+lowercase value you assigned), and **`Environment`** (from the standard tag set).
+
+Each OS family has its own on/off switch — `enable_amazon_linux_compute`,
+`enable_ubuntu_compute`, `enable_windows_compute` (all default **true**), plus
+`enable_sles_compute` and `enable_rhel_compute` (default **false**). When a toggle is
+false the matching module is not created at all and its role list is ignored, so you
+can leave the list populated and switch the family back on later. A role list may hold
+1–10 entries, or be empty when its family is disabled.
+
+**The first `windows_server_roles` entry must be `"dc"`.** `windows-adds.yml` builds the
+AD forest on the `role_dc` host and every later Windows play (domain-join, RODC, IIS,
+share, client) assumes that domain exists, so the forest-root DC is always Windows
+instance 1. `["web", "dc"]` is rejected at plan time.
+
+A Windows server whose role is **`dc`** or **`rodc`** additionally carries
+**`Domain_Controller = Enabled`**. Linux instances also carry a **`Distro`** tag
+(`amazon` / `ubuntu` / `sles` / `rhel`) and an **`OSVersion`** tag for the multi-release
+families — `Distro` drives the SSH login user in Ansible (`ubuntu` → `ubuntu`, all
+others → `ec2-user`), since `Role` no longer encodes the OS flavor.
 
 ---
 

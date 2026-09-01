@@ -65,8 +65,8 @@ variable "ubuntu_server_roles" {
   default     = ["db", "web"]
 
   validation {
-    condition     = length(var.ubuntu_server_roles) >= 1 && length(var.ubuntu_server_roles) <= 10
-    error_message = "Provide between 1 and 10 ubuntu_server_roles."
+    condition     = length(var.ubuntu_server_roles) <= 10
+    error_message = "ubuntu_server_roles must contain at most 10 entries."
   }
   validation {
     condition     = alltrue([for r in var.ubuntu_server_roles : contains(["db", "web", "fileshare", "client"], r)])

@@ -65,8 +65,8 @@ variable "amazon_linux_server_roles" {
   default     = ["db", "web"]
 
   validation {
-    condition     = length(var.amazon_linux_server_roles) >= 1 && length(var.amazon_linux_server_roles) <= 10
-    error_message = "Provide between 1 and 10 amazon_linux_server_roles."
+    condition     = length(var.amazon_linux_server_roles) <= 10
+    error_message = "amazon_linux_server_roles must contain at most 10 entries."
   }
   validation {
     condition     = alltrue([for r in var.amazon_linux_server_roles : contains(["db", "web", "fileshare", "client"], r)])

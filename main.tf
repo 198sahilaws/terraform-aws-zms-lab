@@ -234,6 +234,7 @@ locals {
 # compute-sles / compute-rhel, so every distro follows one shape.
 module "compute_amazonlinux" {
   source = "./modules/compute-amazonlinux"
+  count  = var.enable_amazon_linux_compute ? 1 : 0
 
   name_prefix               = module.naming.base_name
   suffix                    = local.stack_suffix
@@ -251,6 +252,7 @@ module "compute_amazonlinux" {
 
 module "compute_ubuntu" {
   source = "./modules/compute-ubuntu"
+  count  = var.enable_ubuntu_compute ? 1 : 0
 
   name_prefix          = module.naming.base_name
   suffix               = local.stack_suffix
@@ -340,6 +342,28 @@ module "compute_rhel" {
 locals {
   # Resolved once so DNS, outputs and the connection-details file all tolerate
   # the optional modules being disabled.
+  # Guarded accessors for the count-gated compute modules. Every consumer (DNS,
+  # connection-details, outputs) reads THESE, never module.compute_x.* directly —
+  # a count-gated module is a list, so an unguarded reference breaks the moment
+  # the toggle is false.
+  amazon_dns_records      = var.enable_amazon_linux_compute ? module.compute_amazonlinux[0].dns_records : {}
+  amazon_instances_detail = var.enable_amazon_linux_compute ? module.compute_amazonlinux[0].instances_detail : {}
+  amazon_instance_ids     = var.enable_amazon_linux_compute ? module.compute_amazonlinux[0].instance_ids : {}
+  amazon_private_ips      = var.enable_amazon_linux_compute ? module.compute_amazonlinux[0].private_ips : {}
+  amazon_public_ips       = var.enable_amazon_linux_compute ? module.compute_amazonlinux[0].public_ips : {}
+
+  ubuntu_dns_records      = var.enable_ubuntu_compute ? module.compute_ubuntu[0].dns_records : {}
+  ubuntu_instances_detail = var.enable_ubuntu_compute ? module.compute_ubuntu[0].instances_detail : {}
+  ubuntu_instance_ids     = var.enable_ubuntu_compute ? module.compute_ubuntu[0].instance_ids : {}
+  ubuntu_private_ips      = var.enable_ubuntu_compute ? module.compute_ubuntu[0].private_ips : {}
+  ubuntu_public_ips       = var.enable_ubuntu_compute ? module.compute_ubuntu[0].public_ips : {}
+
+  windows_dns_records      = var.enable_windows_compute ? module.compute_windows[0].dns_records : {}
+  windows_instances_detail = var.enable_windows_compute ? module.compute_windows[0].instances_detail : {}
+  windows_instance_ids     = var.enable_windows_compute ? module.compute_windows[0].instance_ids : {}
+  windows_private_ips      = var.enable_windows_compute ? module.compute_windows[0].private_ips : {}
+  windows_public_ips       = var.enable_windows_compute ? module.compute_windows[0].public_ips : {}
+
   sles_dns_records      = var.enable_sles_compute ? module.compute_sles[0].dns_records : {}
   sles_instances_detail = var.enable_sles_compute ? module.compute_sles[0].instances_detail : {}
   rhel_dns_records      = var.enable_rhel_compute ? module.compute_rhel[0].dns_records : {}
@@ -352,6 +376,7 @@ locals {
 
 module "compute_windows" {
   source = "./modules/compute-windows"
+  count  = var.enable_windows_compute ? 1 : 0
 
   name_prefix               = module.naming.base_name
   suffix                    = local.stack_suffix
@@ -389,11 +414,11 @@ module "dns" {
   instance_records = merge(
     var.enable_linux_bastion ? { "bastion" = local.linux_bastion_private_ip } : {},
     var.enable_windows_bastion ? { "winbastion" = module.bastion_windows[0].private_ip } : {},
-    module.compute_amazonlinux.dns_records,
-    module.compute_ubuntu.dns_records,
+    local.amazon_dns_records,
+    local.ubuntu_dns_records,
     local.sles_dns_records,
     local.rhel_dns_records,
-    module.compute_windows.dns_records,
+    local.windows_dns_records,
     local.ansible_dns_records,
   )
 }
@@ -434,7 +459,7 @@ locals {
       distro      = "ubuntu"
       role        = "ansible-control"
     }] : [],
-    [for k, d in module.compute_amazonlinux.instances_detail : {
+    [for k, d in local.amazon_instances_detail : {
       name        = d.name
       tags        = d.tags
       instance_id = d.instance_id
@@ -446,7 +471,7 @@ locals {
       distro      = d.distro
       role        = d.role
     }],
-    [for k, d in module.compute_ubuntu.instances_detail : {
+    [for k, d in local.ubuntu_instances_detail : {
       name        = d.name
       tags        = d.tags
       instance_id = d.instance_id
@@ -495,7 +520,7 @@ locals {
       public_ip   = module.bastion_windows[0].public_ip
       role        = "bastion"
     }] : [],
-    [for k, d in module.compute_windows.instances_detail : {
+    [for k, d in local.windows_instances_detail : {
       name        = d.name
       tags        = d.tags
       instance_id = d.instance_id

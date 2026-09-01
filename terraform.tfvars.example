@@ -113,23 +113,37 @@ enable_windows_bastion = false # Windows Server jump host, RDP
 #
 #  ALLOWED ROLES
 #    Linux (all distros) : db, web, fileshare, client
-#    Windows             : dc, rodc, fileshare, web, client   (must include >=1 dc)
+#    Windows             : dc, rodc, fileshare, web, client
+#                          The FIRST entry MUST be "dc" (see below).
 #                          "dc" and "rodc" also get Domain_Controller=Enabled
 #
-#  OPTIONAL DISTROS
-#    SLES and RHEL are OFF by default. Enable the toggle, then populate the
-#    per-release lists. An EMPTY list means that release is not deployed, so any
-#    combination works (RHEL 9 only, SLES 15+16, etc).
+#  EVERY OS FAMILY HAS AN ON/OFF SWITCH
+#    Set enable_<family>_compute = false to deploy none of that OS. The role
+#    list is then ignored, so you can leave it populated and flip the toggle
+#    back on later. Amazon Linux, Ubuntu and Windows default to ON; SLES and
+#    RHEL default to OFF.
+#
+#    A role list may be EMPTY only when its toggle is false.
 ###############################################################################
 
-# --- Amazon Linux 2023 (always deployed) -------------------------------------
-amazon_linux_server_roles = ["db", "web"]
+# --- Amazon Linux 2023 -------------------------------------------------------
+enable_amazon_linux_compute = true
+amazon_linux_server_roles   = ["db", "web"]
 
-# --- Ubuntu 24.04 (always deployed) ------------------------------------------
-ubuntu_server_roles = ["db", "web"]
+# --- Ubuntu 24.04 ------------------------------------------------------------
+enable_ubuntu_compute = true
+ubuntu_server_roles   = ["db", "web"]
 
-# --- Windows Server 2022 (always deployed) -----------------------------------
-windows_server_roles = ["dc", "web"] # e.g. ["dc", "rodc", "web", "fileshare"]
+# --- Windows Server 2022 -----------------------------------------------------
+# THE FIRST ENTRY MUST BE "dc". windows-adds.yml builds the AD forest on the
+# role_dc host, and every other Windows playbook (domain-join, rodc, iis,
+# share, client) assumes that domain already exists. Making the DC instance 1
+# guarantees it is created first and keeps the ordering obvious.
+#   ["dc", "web"]                    <- valid
+#   ["dc", "rodc", "web", "fileshare"] <- valid
+#   ["web", "dc"]                    <- REJECTED at plan time
+enable_windows_compute = true
+windows_server_roles   = ["dc", "web"]
 
 # --- SLES 15 SP7 / SLES 16 (optional) ----------------------------------------
 # Both releases share one security group and one Ansible group (distro_sles);

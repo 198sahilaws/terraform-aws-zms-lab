@@ -232,8 +232,8 @@ variable "amazon_linux_server_roles" {
   default     = ["db", "web"]
 
   validation {
-    condition     = length(var.amazon_linux_server_roles) >= 1 && length(var.amazon_linux_server_roles) <= 10
-    error_message = "Provide between 1 and 10 amazon_linux_server_roles."
+    condition     = length(var.amazon_linux_server_roles) <= 10
+    error_message = "amazon_linux_server_roles must contain at most 10 entries (empty is allowed only when the matching enable_*_compute toggle is false)."
   }
   validation {
     condition     = alltrue([for r in var.amazon_linux_server_roles : contains(["db", "web", "fileshare", "client"], r)])
@@ -247,8 +247,8 @@ variable "ubuntu_server_roles" {
   default     = ["db", "web"]
 
   validation {
-    condition     = length(var.ubuntu_server_roles) >= 1 && length(var.ubuntu_server_roles) <= 10
-    error_message = "Provide between 1 and 10 ubuntu_server_roles."
+    condition     = length(var.ubuntu_server_roles) <= 10
+    error_message = "ubuntu_server_roles must contain at most 10 entries (empty is allowed only when the matching enable_*_compute toggle is false)."
   }
   validation {
     condition     = alltrue([for r in var.ubuntu_server_roles : contains(["db", "web", "fileshare", "client"], r)])
@@ -259,6 +259,24 @@ variable "ubuntu_server_roles" {
 #############################
 # SLES compute (optional; disabled by default)
 #############################
+
+variable "enable_amazon_linux_compute" {
+  description = "Deploy the Amazon Linux 2023 pool. false = no Amazon Linux instances at all (amazon_linux_server_roles is then ignored)."
+  type        = bool
+  default     = true
+}
+
+variable "enable_ubuntu_compute" {
+  description = "Deploy the Ubuntu 24.04 pool. false = no Ubuntu instances at all (ubuntu_server_roles is then ignored)."
+  type        = bool
+  default     = true
+}
+
+variable "enable_windows_compute" {
+  description = "Deploy the Windows Server pool. false = no Windows instances at all (windows_server_roles is then ignored, and no AD forest is built)."
+  type        = bool
+  default     = true
+}
 
 variable "enable_sles_compute" {
   description = "Deploy the SLES 15 SP7 server pool. Default false so existing deployments do not gain SLES hosts on the next apply."
@@ -464,21 +482,25 @@ variable "windows_instance_type" {
 }
 
 variable "windows_server_roles" {
-  description = "One entry per Windows server (list length = count, 1-10). Lowercase canonical role -> Role tag / role_<value> group; a \"dc\" or \"rodc\" role also gets Domain_Controller=Enabled. Allowed Windows roles: dc, rodc, fileshare, web, client. Must include at least one \"dc\". e.g. [\"dc\", \"web\"]."
+  description = "One entry per Windows server (list length = count, 1-10). Lowercase canonical role -> Role tag / role_<value> group; a \"dc\" or \"rodc\" role also gets Domain_Controller=Enabled. Allowed Windows roles: dc, rodc, fileshare, web, client. The FIRST entry must be \"dc\". e.g. [\"dc\", \"web\"]."
   type        = list(string)
   default     = ["dc", "web"]
 
   validation {
-    condition     = length(var.windows_server_roles) >= 1 && length(var.windows_server_roles) <= 10
-    error_message = "Provide between 1 and 10 windows_server_roles."
+    condition     = length(var.windows_server_roles) <= 10
+    error_message = "windows_server_roles must contain at most 10 entries (empty is allowed only when the matching enable_*_compute toggle is false)."
   }
   validation {
     condition     = alltrue([for r in var.windows_server_roles : contains(["dc", "rodc", "fileshare", "web", "client"], r)])
     error_message = "Allowed Windows roles are: dc, rodc, fileshare, web, client."
   }
   validation {
-    condition     = contains(var.windows_server_roles, "dc")
-    error_message = "windows_server_roles must include at least one 'dc' (the forest root domain controller)."
+    # The FIRST entry must be the forest-root DC. windows-adds.yml builds the
+    # forest on role_dc and every other Windows play depends on that domain
+    # already existing, so the DC has to be instance 1 — not merely present
+    # somewhere in the list.
+    condition     = length(var.windows_server_roles) == 0 || var.windows_server_roles[0] == "dc"
+    error_message = "The FIRST entry of windows_server_roles must be \"dc\" - the forest root domain controller is always the first Windows server. Example: [\"dc\", \"rodc\", \"web\"]."
   }
 }
 
