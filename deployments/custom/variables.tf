@@ -2,6 +2,18 @@
 # Naming & tagging
 #############################
 
+# ---------------------------------------------------------------------------
+# THIS FILE MIRRORS modules/estate/variables.tf.
+#
+# custom-deployment deliberately exposes EVERY estate knob, so its variable set
+# is the estate's variable set plus the five naming inputs below. When you add a
+# variable to modules/estate/variables.tf, add it here and pass it through in
+# main.tf, or custom-deployment silently loses access to it.
+#
+# The two fixed deployments (adds/, web-app/) expose only a subset on purpose —
+# do NOT mirror this file into them.
+# ---------------------------------------------------------------------------
+
 variable "name_prefix" {
   description = "Short organisation/stack prefix; first segment of every resource name (e.g. \"zms\")."
   type        = string
@@ -9,7 +21,7 @@ variable "name_prefix" {
 }
 
 variable "environment" {
-  description = "Deployment environment; second segment of every name and the Environment tag (e.g. dev, staging, prod)."
+  description = "Deployment environment; second segment of every name and the Environment tag. ALSO the estate's identity for the Ansible inventory - see README, \"Running more than one deployment\"."
   type        = string
   default     = "dev"
 }
@@ -482,7 +494,7 @@ variable "windows_instance_type" {
 }
 
 variable "windows_server_roles" {
-  description = "One entry per Windows server (list length = count, 1-10). Lowercase canonical role -> Role tag / role_<value> group; a \"dc\" or \"rodc\" role also gets Domain_Controller=Enabled. Allowed Windows roles: dc, rodc, fileshare, web, client. The FIRST entry must be \"dc\". e.g. [\"dc\", \"web\"]."
+  description = "One entry per Windows server (list length = count, 1-10). Lowercase canonical role -> Role tag / role_<value> group; a \"dc\", \"adc\" or \"rodc\" role also gets Domain_Controller=Enabled. Allowed Windows roles: dc (forest root), adc (additional writable DC), rodc (read-only DC), fileshare, web, client. The FIRST entry must be \"dc\". e.g. [\"dc\", \"web\"]."
   type        = list(string)
   default     = ["dc", "web"]
 
@@ -491,8 +503,8 @@ variable "windows_server_roles" {
     error_message = "windows_server_roles must contain at most 10 entries (empty is allowed only when the matching enable_*_compute toggle is false)."
   }
   validation {
-    condition     = alltrue([for r in var.windows_server_roles : contains(["dc", "rodc", "fileshare", "web", "client"], r)])
-    error_message = "Allowed Windows roles are: dc, rodc, fileshare, web, client."
+    condition     = alltrue([for r in var.windows_server_roles : contains(["dc", "adc", "rodc", "fileshare", "web", "client"], r)])
+    error_message = "Allowed Windows roles are: dc, adc, rodc, fileshare, web, client."
   }
   validation {
     # The FIRST entry must be the forest-root DC. windows-adds.yml builds the

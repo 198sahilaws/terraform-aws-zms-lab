@@ -1,0 +1,218 @@
+#############################
+# adds-deployment — operator inputs
+#############################
+#
+# Only the knobs that legitimately vary per operator are exposed. The estate's
+# SHAPE (2 DCs + 1 RODC + 1 client, Windows bastion, no Linux workloads) is
+# fixed in main.tf. For full control use ../custom.
+
+#############################
+# Naming & tagging
+#############################
+
+variable "name_prefix" {
+  description = "Short organisation/stack prefix; first segment of every resource name."
+  type        = string
+  default     = "zms"
+}
+
+variable "environment" {
+  description = "Second segment of every name AND the Environment tag. This tag is how the Ansible control node tells this estate apart from another one running in the same account and region — keep it unique per deployment."
+  type        = string
+  default     = "adds"
+}
+
+variable "project" {
+  description = "Project name applied as the standard Project tag."
+  type        = string
+  default     = "zms-aws-lab"
+}
+
+variable "owner" {
+  description = "Owning team/individual applied as the standard Owner tag."
+  type        = string
+  default     = "platform-team"
+}
+
+variable "cost_center" {
+  description = "Cost center identifier applied as the standard CostCenter tag."
+  type        = string
+  default     = "engineering"
+}
+
+variable "tags" {
+  description = "Arbitrary additional tags merged on top of the standard set."
+  type        = map(string)
+  default     = {}
+}
+
+#############################
+# Region & networking
+#############################
+
+variable "aws_region" {
+  description = "AWS region to deploy into."
+  type        = string
+  default     = "eu-west-3"
+}
+
+variable "vpc_cidr" {
+  description = "CIDR block for the VPC. Must not overlap another deployment you intend to peer with."
+  type        = string
+  default     = "10.192.0.0/16"
+}
+
+variable "availability_zones" {
+  description = "Explicit AZ list. Empty selects the first two AZs in the region."
+  type        = list(string)
+  default     = []
+}
+
+variable "enable_nat_gateway" {
+  description = "Create NAT gateways and private default routes. Required — the Windows hosts need egress for Windows Update and the control node for its repo clone."
+  type        = bool
+  default     = true
+}
+
+variable "single_nat_gateway" {
+  description = "Use one shared NAT gateway instead of one per AZ. Defaults to true: a lab AD forest does not need AZ-redundant egress, and a second NAT gateway roughly doubles the standing cost."
+  type        = bool
+  default     = true
+}
+
+variable "private_dns_zone_name" {
+  description = "Route 53 private hosted zone name. Defaults to the AD forest name the playbooks build, so instance A records and the domain share one namespace. This zone is NOT the AD DNS — domain-joined hosts point at the DC, since AmazonProvidedDNS serves no SRV records."
+  type        = string
+  default     = "alcor.co.in"
+}
+
+variable "bastion_allowed_cidrs" {
+  description = "CIDRs permitted to RDP to the Windows bastion. Set to your admin IP(s); a /32 where possible."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.bastion_allowed_cidrs) > 0
+    error_message = "Set bastion_allowed_cidrs to at least one CIDR (use a specific admin /32 where possible)."
+  }
+}
+
+#############################
+# Instance sizing
+#############################
+
+variable "windows_instance_type" {
+  description = "Instance type for the four Windows servers. Domain controllers want headroom; t3.medium is the practical floor."
+  type        = string
+  default     = "t3.medium"
+}
+
+variable "windows_bastion_instance_type" {
+  description = "Instance type for the Windows (RDP) bastion."
+  type        = string
+  default     = "t3.medium"
+}
+
+variable "ansible_control_instance_type" {
+  description = "Instance type for the Ansible control node."
+  type        = string
+  default     = "t3.medium"
+}
+
+variable "ansible_repo_volume_size" {
+  description = "Size in GiB of the control node's persistent repo EBS volume."
+  type        = number
+  default     = 20
+}
+
+variable "windows_ami_ssm_parameter" {
+  description = "SSM public parameter resolving to the Windows AMI (default Windows Server 2022; switch to ...2019... for 2019). Used by both the servers and the bastion."
+  type        = string
+  default     = "/aws/service/ami-windows-latest/Windows_Server-2022-English-Full-Base"
+}
+
+#############################
+# Keys & encryption
+#############################
+
+variable "create_kms_key" {
+  description = "Create a dedicated KMS key for EBS encryption. When false, kms_key_id (or the account default EBS key) is used."
+  type        = bool
+  default     = true
+}
+
+variable "kms_key_id" {
+  description = "Existing KMS key ARN/ID when create_kms_key is false. Null uses the account default EBS key."
+  type        = string
+  default     = null
+}
+
+variable "private_key_path" {
+  description = "Directory to write the generated .pem into. EMPTY = this deployment directory. The key reaches the Ansible control node via Secrets Manager, so this file only matters for direct SSH from your workstation."
+  type        = string
+  default     = ""
+}
+
+#############################
+# Ansible control node
+#############################
+
+variable "control_repo_url" {
+  description = "Git URL the control node clones for its Ansible config. Empty skips the clone/converge automation."
+  type        = string
+  default     = "https://github.com/198sahilaws/ZMS-AWS-Ansible-2.git"
+}
+
+variable "control_repo_branch" {
+  description = "Branch to check out on the control node. The additional-DC playbook (windows-adc.yml) must exist on this branch or the second DC is built but never promoted."
+  type        = string
+  default     = "main"
+}
+
+variable "reconverge_minutes" {
+  description = "Reconverge interval in minutes."
+  type        = number
+  default     = 15
+}
+
+variable "populate_ansible_secret" {
+  description = "Populate the consolidated Ansible credentials secret from Terraform. When false, only the empty container is created and you set the JSON value out of band."
+  type        = bool
+  default     = true
+}
+
+#############################
+# Windows / AD credentials
+#############################
+
+variable "windows_admin_username" {
+  description = "Local Windows administrator account created on first boot and used by Ansible over WinRM."
+  type        = string
+  sensitive   = true
+  default     = "zmsadmin"
+}
+
+variable "windows_admin_password" {
+  description = "Password for the local Windows administrator account. REQUIRED — no default. Supply via terraform.tfvars or TF_VAR_windows_admin_password. Must satisfy the AD default password policy or forest creation fails."
+  type        = string
+  sensitive   = true
+}
+
+variable "dsrm_password" {
+  description = "AD DS Directory Services Restore Mode (safe-mode) password, used by windows-adds.yml, windows-adc.yml and windows-rodc.yml. REQUIRED for this deployment — promotion fails without it."
+  type        = string
+  sensitive   = true
+}
+
+variable "domain_join_username" {
+  description = "Domain-join account, e.g. ALCOR\\zmsadmin. Used by windows-domain-join.yml and the DC promotions."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "domain_join_password" {
+  description = "Password for the domain-join account."
+  type        = string
+  sensitive   = true
+  default     = ""
+}

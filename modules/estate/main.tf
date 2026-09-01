@@ -17,38 +17,23 @@ locals {
 }
 
 #############################
-# Naming + tags (single source of truth)
-#############################
-
-module "naming" {
-  source = "./modules/naming"
-
-  name_prefix = var.name_prefix
-  environment = var.environment
-  project     = var.project
-  owner       = var.owner
-  cost_center = var.cost_center
-  tags        = var.tags
-}
-
-#############################
 # Optional dedicated KMS key for EBS encryption
 #############################
 
 resource "aws_kms_key" "ebs" {
   count = var.create_kms_key ? 1 : 0
 
-  description             = "${module.naming.base_name} EBS volume encryption"
+  description             = "${var.base_name} EBS volume encryption"
   enable_key_rotation     = true
   deletion_window_in_days = 7
 
-  tags = merge(module.naming.tags, { Name = "${module.naming.base_name}-ebs-kms-${local.stack_suffix}" })
+  tags = merge(var.tags, { Name = "${var.base_name}-ebs-kms-${local.stack_suffix}" })
 }
 
 resource "aws_kms_alias" "ebs" {
   count = var.create_kms_key ? 1 : 0
 
-  name          = "alias/${module.naming.base_name}-ebs-${local.stack_suffix}"
+  name          = "alias/${var.base_name}-ebs-${local.stack_suffix}"
   target_key_id = aws_kms_key.ebs[0].key_id
 }
 
@@ -67,11 +52,11 @@ locals {
 #############################
 
 module "network" {
-  source = "./modules/network"
+  source = "../network"
 
-  name_prefix              = module.naming.base_name
+  name_prefix              = var.base_name
   suffix                   = local.stack_suffix
-  tags                     = module.naming.tags
+  tags                     = var.tags
   aws_region               = var.aws_region
   vpc_cidr                 = var.vpc_cidr
   availability_zones       = var.availability_zones
@@ -89,12 +74,12 @@ module "network" {
 #############################
 
 module "keypair" {
-  source = "./modules/keypair"
+  source = "../keypair"
 
-  name_prefix      = module.naming.base_name
+  name_prefix      = var.base_name
   suffix           = local.stack_suffix
   key_name         = var.key_pair_name
-  tags             = module.naming.tags
+  tags             = var.tags
   store_in_ssm     = var.store_private_key_in_ssm
   private_key_path = var.private_key_path
 }
@@ -105,11 +90,11 @@ module "keypair" {
 #############################
 
 module "deployment" {
-  source = "./modules/deployment"
+  source = "../deployment"
 
-  name_prefix     = module.naming.base_name
+  name_prefix     = var.base_name
   suffix          = local.stack_suffix
-  tags            = module.naming.tags
+  tags            = var.tags
   artifact_bucket = var.artifact_bucket
 }
 
@@ -118,12 +103,12 @@ module "deployment" {
 #############################
 
 module "secrets" {
-  source = "./modules/secrets"
+  source = "../secrets"
   count  = var.enable_ansible_control ? 1 : 0
 
-  name_prefix          = module.naming.base_name
+  name_prefix          = var.base_name
   suffix               = local.stack_suffix
-  tags                 = module.naming.tags
+  tags                 = var.tags
   ssh_private_key      = module.keypair.private_key_pem
   winrm_username       = var.windows_admin_username
   winrm_password       = var.windows_admin_password
@@ -140,29 +125,29 @@ module "secrets" {
 #############################
 
 module "ansible_control" {
-  source = "./modules/ansible-control"
+  source = "../ansible-control"
   count  = var.enable_ansible_control ? 1 : 0
 
   # Secrets Manager containers (SSH key + WinRM credential) must exist before the
   # control node is built — Terraform injects their names into the node's user-data.
   depends_on = [module.secrets]
 
-  name_prefix               = module.naming.base_name
-  suffix                    = local.stack_suffix
-  tags                      = module.naming.tags
-  vpc_id                    = module.network.vpc_id
-  vpc_cidr                  = module.network.vpc_cidr
-  subnet_id                         = module.network.management_subnet_ids[0]
-  key_name                          = module.keypair.key_name
-  instance_type                     = var.ansible_control_instance_type
-  repo_volume_size          = var.ansible_repo_volume_size
-  kms_key_id                = local.ebs_kms_key_id
-  aws_region                = var.aws_region
-  secret_arn                = module.secrets[0].secret_arn
-  secret_name               = module.secrets[0].secret_name
-  control_repo_url          = var.control_repo_url
-  control_repo_branch       = var.control_repo_branch
-  reconverge_minutes        = var.reconverge_minutes
+  name_prefix         = var.base_name
+  suffix              = local.stack_suffix
+  tags                = var.tags
+  vpc_id              = module.network.vpc_id
+  vpc_cidr            = module.network.vpc_cidr
+  subnet_id           = module.network.management_subnet_ids[0]
+  key_name            = module.keypair.key_name
+  instance_type       = var.ansible_control_instance_type
+  repo_volume_size    = var.ansible_repo_volume_size
+  kms_key_id          = local.ebs_kms_key_id
+  aws_region          = var.aws_region
+  secret_arn          = module.secrets[0].secret_arn
+  secret_name         = module.secrets[0].secret_name
+  control_repo_url    = var.control_repo_url
+  control_repo_branch = var.control_repo_branch
+  reconverge_minutes  = var.reconverge_minutes
 }
 
 #############################
@@ -170,12 +155,12 @@ module "ansible_control" {
 #############################
 
 module "bastion" {
-  source = "./modules/bastion"
+  source = "../bastion"
   count  = var.enable_linux_bastion ? 1 : 0
 
-  name_prefix           = module.naming.base_name
+  name_prefix           = var.base_name
   suffix                = local.stack_suffix
-  tags                  = module.naming.tags
+  tags                  = var.tags
   vpc_id                = module.network.vpc_id
   vpc_cidr              = module.network.vpc_cidr
   subnet_id             = module.network.public_subnet_ids[0]
@@ -189,12 +174,12 @@ module "bastion" {
 # Optional Windows Server jump host for RDP into the Windows estate. Additive and
 # independent of the Linux bastion; tagged OS=bastion so Ansible never targets it.
 module "bastion_windows" {
-  source = "./modules/bastion-windows"
+  source = "../bastion-windows"
   count  = var.enable_windows_bastion ? 1 : 0
 
-  name_prefix           = module.naming.base_name
+  name_prefix           = var.base_name
   suffix                = local.stack_suffix
-  tags                  = module.naming.tags
+  tags                  = var.tags
   vpc_id                = module.network.vpc_id
   subnet_id             = module.network.public_subnet_ids[0]
   instance_type         = var.windows_bastion_instance_type
@@ -225,12 +210,12 @@ locals {
 # a snap on Ubuntu, which the shared module had to paper over. This also matches
 # compute-sles / compute-rhel, so every distro follows one shape.
 module "compute_amazonlinux" {
-  source = "./modules/compute-amazonlinux"
+  source = "../compute-amazonlinux"
   count  = var.enable_amazon_linux_compute ? 1 : 0
 
-  name_prefix               = module.naming.base_name
+  name_prefix               = var.base_name
   suffix                    = local.stack_suffix
-  tags                      = module.naming.tags
+  tags                      = var.tags
   vpc_id                    = module.network.vpc_id
   vpc_cidr                  = module.network.vpc_cidr
   subnet_ids                = module.network.private_app_subnet_ids
@@ -243,12 +228,12 @@ module "compute_amazonlinux" {
 }
 
 module "compute_ubuntu" {
-  source = "./modules/compute-ubuntu"
+  source = "../compute-ubuntu"
   count  = var.enable_ubuntu_compute ? 1 : 0
 
-  name_prefix          = module.naming.base_name
+  name_prefix          = var.base_name
   suffix               = local.stack_suffix
-  tags                 = module.naming.tags
+  tags                 = var.tags
   vpc_id               = module.network.vpc_id
   vpc_cidr             = module.network.vpc_cidr
   subnet_ids           = module.network.private_app_subnet_ids
@@ -270,12 +255,12 @@ module "compute_ubuntu" {
 # tags OS=linux, so its instances join os_linux and inherit the shared SSH/become
 # connection settings; Distro=sles selects the zypper-specific group_vars.
 module "compute_sles" {
-  source = "./modules/compute-sles"
+  source = "../compute-sles"
   count  = var.enable_sles_compute ? 1 : 0
 
-  name_prefix          = module.naming.base_name
+  name_prefix          = var.base_name
   suffix               = local.stack_suffix
-  tags                 = module.naming.tags
+  tags                 = var.tags
   vpc_id               = module.network.vpc_id
   vpc_cidr             = module.network.vpc_cidr
   subnet_ids           = module.network.private_app_subnet_ids
@@ -303,12 +288,12 @@ module "compute_sles" {
 # Instances tag OS=linux so they join os_linux and inherit the shared SSH/become
 # settings; Distro=rhel selects one group_vars file for all majors.
 module "compute_rhel" {
-  source = "./modules/compute-rhel"
+  source = "../compute-rhel"
   count  = var.enable_rhel_compute ? 1 : 0
 
-  name_prefix          = module.naming.base_name
+  name_prefix          = var.base_name
   suffix               = local.stack_suffix
-  tags                 = module.naming.tags
+  tags                 = var.tags
   vpc_id               = module.network.vpc_id
   vpc_cidr             = module.network.vpc_cidr
   subnet_ids           = module.network.private_app_subnet_ids
@@ -367,12 +352,12 @@ locals {
 #############################
 
 module "compute_windows" {
-  source = "./modules/compute-windows"
+  source = "../compute-windows"
   count  = var.enable_windows_compute ? 1 : 0
 
-  name_prefix               = module.naming.base_name
+  name_prefix               = var.base_name
   suffix                    = local.stack_suffix
-  tags                      = module.naming.tags
+  tags                      = var.tags
   vpc_id                    = module.network.vpc_id
   vpc_cidr                  = module.network.vpc_cidr
   subnet_ids                = module.network.private_app_subnet_ids
@@ -390,11 +375,11 @@ module "compute_windows" {
 #############################
 
 module "dns" {
-  source = "./modules/dns"
+  source = "../dns"
 
-  name_prefix   = module.naming.base_name
+  name_prefix   = var.base_name
   suffix        = local.stack_suffix
-  tags          = module.naming.tags
+  tags          = var.tags
   vpc_id        = module.network.vpc_id
   zone_name     = var.private_dns_zone_name
   force_destroy = var.private_dns_force_destroy
@@ -426,8 +411,8 @@ locals {
   # so az is "" and the template renders it as "-".
   conn_linux_hosts = concat(
     var.enable_linux_bastion ? [{
-      name        = "${module.naming.base_name}-bastion-${local.stack_suffix}"
-      tags        = merge(module.naming.tags, { Name = "${module.naming.base_name}-bastion-${local.stack_suffix}", Role = "bastion" })
+      name        = "${var.base_name}-bastion-${local.stack_suffix}"
+      tags        = merge(var.tags, { Name = "${var.base_name}-bastion-${local.stack_suffix}", Role = "bastion" })
       instance_id = local.linux_bastion_instance_id
       subnet_id   = module.network.public_subnet_ids[0]
       az          = ""
@@ -438,8 +423,8 @@ locals {
       role        = "bastion"
     }] : [],
     var.enable_ansible_control ? [{
-      name        = "${module.naming.base_name}-ansible-control-${local.stack_suffix}"
-      tags        = merge(module.naming.tags, { Name = "${module.naming.base_name}-ansible-control-${local.stack_suffix}", Role = "ansible-control" })
+      name        = "${var.base_name}-ansible-control-${local.stack_suffix}"
+      tags        = merge(var.tags, { Name = "${var.base_name}-ansible-control-${local.stack_suffix}", Role = "ansible-control" })
       instance_id = module.ansible_control[0].instance_id
       subnet_id   = module.network.management_subnet_ids[0]
       az          = ""
@@ -501,8 +486,8 @@ locals {
 
   conn_windows_hosts = concat(
     var.enable_windows_bastion ? [{
-      name        = "${module.naming.base_name}-winbastion-${local.stack_suffix}"
-      tags        = merge(module.naming.tags, { Name = "${module.naming.base_name}-winbastion-${local.stack_suffix}", Role = "bastion" })
+      name        = "${var.base_name}-winbastion-${local.stack_suffix}"
+      tags        = merge(var.tags, { Name = "${var.base_name}-winbastion-${local.stack_suffix}", Role = "bastion" })
       instance_id = module.bastion_windows[0].instance_id
       subnet_id   = module.network.public_subnet_ids[0]
       az          = ""

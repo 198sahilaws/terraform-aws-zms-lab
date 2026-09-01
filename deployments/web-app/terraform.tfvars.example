@@ -1,0 +1,56 @@
+###############################################################################
+# web-application-deployment — copy to terraform.tfvars and edit.
+#
+#   1 Ubuntu web server + 1 Ubuntu DB server + 1 Ubuntu client
+#   1 Ubuntu bastion (SSH)  +  1 Ansible control node
+#
+# The machine list is FIXED by this deployment. To change it, use ../custom.
+#
+# MINIMUM EDIT before apply:  bastion_allowed_cidrs
+###############################################################################
+
+# --- Naming ------------------------------------------------------------------
+name_prefix = "zms"
+environment = "webapp" # keep unique per deployment - it is the estate's identity
+project     = "zms-aws-lab"
+owner       = "platform-team"
+cost_center = "engineering"
+
+tags = {
+  Team = "ZMS"
+}
+
+# --- Region & network --------------------------------------------------------
+aws_region         = "eu-west-3"
+vpc_cidr           = "10.191.0.0/16" # must not overlap the other deployments
+availability_zones = []              # [] = first two AZs in the region
+
+enable_nat_gateway = true
+single_nat_gateway = true # false = one NAT per AZ (HA, ~2x the standing cost)
+
+private_dns_zone_name = "webapp.internal.local"
+
+# --- REQUIRED: who may SSH to the bastion ------------------------------------
+bastion_allowed_cidrs = ["YOUR.ADMIN.IP/32"]
+
+# --- Sizing ------------------------------------------------------------------
+ubuntu_instance_type          = "t3.medium"
+bastion_instance_type         = "t3.micro"
+ansible_control_instance_type = "t3.medium"
+ansible_repo_volume_size      = 20
+
+# --- Keys & encryption -------------------------------------------------------
+create_kms_key = true
+# private_key_path = "C:/Users/you/.ssh"   # set if this repo lives on OneDrive/GDrive
+
+# --- Ansible -----------------------------------------------------------------
+control_repo_url    = "https://github.com/198sahilaws/ZMS-AWS-Ansible-2.git"
+control_repo_branch = "main"
+reconverge_minutes  = 15
+
+populate_ansible_secret = true
+
+# MySQL root password for the db host. Prefer TF_VAR_mysql_root_password over
+# writing it here - *.tfvars is gitignored, but so is anything else you export.
+mysql_root_password = ""
+samba_password      = ""

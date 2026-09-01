@@ -4,14 +4,15 @@ locals {
 
   # One instance per role entry, round-robining across AZ subnets: server i lands
   # in subnet_ids[i % az_count]. Role is the (lowercase) value the operator
-  # assigned -> Role tag -> role_<value> inventory group. A "dc" role additionally
-  # gets Domain_Controller=Enabled.
+  # assigned -> Role tag -> role_<value> inventory group. A dc/adc/rodc role
+  # additionally gets Domain_Controller=Enabled.
   instances = {
     for idx, role in var.windows_server_roles : tostring(idx + 1) => {
       subnet_index = idx % local.az_count
       role         = role
-      # Both a writable DC and a read-only DC are domain controllers.
-      is_dc = role == "dc" || role == "rodc"
+      # Every flavour of domain controller: the forest-root DC, an ADDITIONAL
+      # writable DC ("adc"), and a read-only DC.
+      is_dc = contains(["dc", "adc", "rodc"], role)
     }
   }
 

@@ -1,0 +1,67 @@
+###############################################################################
+# adds-deployment — copy to terraform.tfvars and edit.
+#
+#   1 forest-root DC + 1 additional writable DC + 1 RODC + 1 domain-joined client
+#   1 Windows bastion (RDP)  +  1 Ansible control node
+#
+# The machine list is FIXED by this deployment. To change it, use ../custom.
+#
+# MINIMUM EDITS before apply:
+#   bastion_allowed_cidrs
+#   windows_admin_password   (or export TF_VAR_windows_admin_password)
+#   dsrm_password            (or export TF_VAR_dsrm_password)
+###############################################################################
+
+# --- Naming ------------------------------------------------------------------
+name_prefix = "zms"
+environment = "adds" # keep unique per deployment - it is the estate's identity
+project     = "zms-aws-lab"
+owner       = "platform-team"
+cost_center = "engineering"
+
+tags = {
+  Team = "ZMS"
+}
+
+# --- Region & network --------------------------------------------------------
+aws_region         = "eu-west-3"
+vpc_cidr           = "10.192.0.0/16" # must not overlap the other deployments
+availability_zones = []              # [] = first two AZs in the region
+
+enable_nat_gateway = true
+single_nat_gateway = true
+
+# Matches the AD forest the playbooks build. Change both together or not at all.
+private_dns_zone_name = "alcor.co.in"
+
+# --- REQUIRED: who may RDP to the Windows bastion ----------------------------
+bastion_allowed_cidrs = ["YOUR.ADMIN.IP/32"]
+
+# --- Sizing ------------------------------------------------------------------
+windows_instance_type         = "t3.medium"
+windows_bastion_instance_type = "t3.medium"
+ansible_control_instance_type = "t3.medium"
+ansible_repo_volume_size      = 20
+
+# --- Keys & encryption -------------------------------------------------------
+create_kms_key = true
+# private_key_path = "C:/Users/you/.ssh"
+
+# --- Ansible -----------------------------------------------------------------
+control_repo_url    = "https://github.com/198sahilaws/ZMS-AWS-Ansible-2.git"
+control_repo_branch = "main"
+reconverge_minutes  = 15
+
+populate_ansible_secret = true
+
+# --- REQUIRED: Windows / AD credentials --------------------------------------
+# Prefer TF_VAR_* environment variables over writing these to disk.
+# Both must satisfy the AD default password policy (>=7 chars, 3 of 4 character
+# classes, not based on the account name) or forest creation fails.
+windows_admin_username = "zmsadmin"
+windows_admin_password = "" # TF_VAR_windows_admin_password
+dsrm_password          = "" # TF_VAR_dsrm_password
+
+# Used by windows-domain-join.yml once the forest exists.
+domain_join_username = "ALCOR\\zmsadmin"
+domain_join_password = "" # TF_VAR_domain_join_password

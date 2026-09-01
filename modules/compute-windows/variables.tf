@@ -67,7 +67,7 @@ variable "root_volume_size" {
 }
 
 variable "windows_server_roles" {
-  description = "One entry per Windows server (list length = count, 1-10). Each lowercase value becomes the Role tag and the role_<value> inventory group (e.g. [\"dc\", \"web\"]). A server whose role is \"dc\" also gets Domain_Controller=Enabled. Round-robined across AZs by list order."
+  description = "One entry per Windows server (list length = count, 1-10). Each lowercase value becomes the Role tag and the role_<value> inventory group (e.g. [\"dc\", \"web\"]). Roles \"dc\" (forest root), \"adc\" (additional writable DC) and \"rodc\" (read-only DC) also get Domain_Controller=Enabled. Round-robined across AZs by list order."
   type        = list(string)
   default     = ["dc", "web"]
 
