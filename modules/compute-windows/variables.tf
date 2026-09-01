@@ -36,18 +36,6 @@ variable "iam_instance_profile" {
   default     = null
 }
 
-variable "bastion_security_group_id" {
-  description = "Bastion SG ID; Windows instances accept RDP (3389) from this SG (in addition to the VPC range). Null when no Linux bastion is deployed."
-  type        = string
-  default     = null
-}
-
-variable "control_security_group_id" {
-  description = "Ansible control-node SG ID. When set, Windows instances accept WinRM HTTPS (5986) from it (push). Null disables."
-  type        = string
-  default     = null
-}
-
 variable "kms_key_id" {
   description = "KMS key ARN/ID for root volume encryption. Null uses the account default EBS key."
   type        = string
