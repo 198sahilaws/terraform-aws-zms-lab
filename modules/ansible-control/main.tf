@@ -157,6 +157,7 @@ resource "aws_instance" "control" {
     aws_region          = var.aws_region
     secret_name         = var.secret_name
     secret_arn          = var.secret_arn
+    estate_tag          = var.estate_tag
   })
 
   tags = merge(var.tags, {

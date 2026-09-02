@@ -88,6 +88,12 @@ variable "secret_name" {
   default     = ""
 }
 
+variable "estate_tag" {
+  description = "Value of this estate's Environment tag. Injected into /etc/ansible/estate.env as ANSIBLE_ESTATE so the aws_ec2 dynamic inventory discovers only THIS deployment's instances. Empty falls back to a '*' wildcard, i.e. the pre-isolation behaviour."
+  type        = string
+  default     = ""
+}
+
 variable "control_repo_url" {
   description = "Optional Git URL for ansible-pull. Empty skips the pull cron."
   type        = string

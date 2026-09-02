@@ -148,6 +148,10 @@ module "ansible_control" {
   control_repo_url    = var.control_repo_url
   control_repo_branch = var.control_repo_branch
   reconverge_minutes  = var.reconverge_minutes
+
+  # Estate scope for the dynamic inventory. The Environment tag is what
+  # separates two deployments sharing one account and region.
+  estate_tag = try(var.tags["Environment"], "")
 }
 
 #############################

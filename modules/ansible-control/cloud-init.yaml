@@ -22,6 +22,11 @@ write_files:
       AWS_REGION=${aws_region}
       ANSIBLE_SECRET_NAME=${secret_name}
       ANSIBLE_SECRET_ARN=${secret_arn}
+      # Estate scope for the aws_ec2 dynamic inventory: this deployment's
+      # Environment tag. Without it a control node discovers every
+      # ManagedBy=Terraform instance in the account/region, including other
+      # deployments' hosts.
+      ANSIBLE_ESTATE=${estate_tag}
       CONTROL_REPO_DIR=/opt/control-repo
 
 runcmd:

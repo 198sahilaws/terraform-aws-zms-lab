@@ -10,38 +10,94 @@ Every meaningful value is driven by an input variable with a documented default.
 The stack is deployable with **only `terraform.tfvars` edits** — no source changes
 are needed to customise names, tags, sizes, CIDRs, instances, or the control plane.
 
+The estate is composed **once**, in `modules/estate/`, and consumed by three
+interchangeable root modules under `deployments/`. Pick the one that matches the
+lab you want and run Terraform from that directory — see
+**[Deployments](#deployments)**.
+
 ---
 
 ## Table of contents
 
-1. [Highlights](#highlights)
-2. [Architecture](#architecture)
-3. [Repository structure](#repository-structure)
-4. [Module reference](#module-reference)
-5. [Design principles](#design-principles)
-6. [Prerequisites](#prerequisites)
-7. [Quick start](#quick-start)
-8. [State backend](#state-backend)
-9. [Naming & tagging](#naming--tagging)
-10. [Random stack suffix](#random-stack-suffix)
-11. [Security model](#security-model)
-12. [Networking](#networking)
-13. [DNS](#dns)
-14. [Key management](#key-management)
-15. [Bastion](#bastion)
-16. [Compute — Linux & Windows](#compute--linux--windows)
-17. [Instance IAM / SSM](#instance-iam--ssm)
-18. [Secrets](#secrets)
-19. [Ansible control node & software management](#ansible-control-node--software-management)
-20. [Connecting to instances](#connecting-to-instances)
-21. [Root input variables](#root-input-variables)
-22. [Root outputs](#root-outputs)
-23. [Per-module inputs](#per-module-inputs)
-24. [Customisation recipes](#customisation-recipes)
-25. [Bring-up & apply order](#bring-up--apply-order)
-26. [Tear-down](#tear-down)
-27. [Validation & known limitations](#validation--known-limitations)
-28. [Troubleshooting](#troubleshooting)
+1. [Deployments](#deployments)
+2. [Highlights](#highlights)
+3. [Architecture](#architecture)
+4. [Repository structure](#repository-structure)
+5. [Module reference](#module-reference)
+6. [Design principles](#design-principles)
+7. [Prerequisites](#prerequisites)
+8. [Quick start](#quick-start)
+9. [State backend](#state-backend)
+10. [Naming & tagging](#naming--tagging)
+11. [Random stack suffix](#random-stack-suffix)
+12. [Security model](#security-model)
+13. [Networking](#networking)
+14. [DNS](#dns)
+15. [Key management](#key-management)
+16. [Bastion](#bastion)
+17. [Compute — Linux & Windows](#compute--linux--windows)
+18. [Instance IAM / SSM](#instance-iam--ssm)
+19. [Secrets](#secrets)
+20. [Ansible control node & software management](#ansible-control-node--software-management)
+21. [Connecting to instances](#connecting-to-instances)
+22. [Root input variables](#root-input-variables)
+23. [Root outputs](#root-outputs)
+24. [Per-module inputs](#per-module-inputs)
+25. [Customisation recipes](#customisation-recipes)
+26. [Bring-up & apply order](#bring-up--apply-order)
+27. [Tear-down](#tear-down)
+28. [Validation & known limitations](#validation--known-limitations)
+29. [Troubleshooting](#troubleshooting)
+30. [Running more than one deployment](#running-more-than-one-deployment)
+
+---
+
+## Deployments
+
+Terraform is **not** run from the repository root. The estate is composed once in
+`modules/estate/` and consumed by three root modules under `deployments/`, each
+with its own state file, its own `terraform.tfvars`, and its own generated
+`.pem`. Run `terraform` from the deployment directory you want.
+
+| Deployment | Machines | Bastion | Use it when |
+|---|---|---|---|
+| [`deployments/adds`](deployments/adds) | 1 forest-root DC + 1 additional writable DC + 1 RODC + 1 domain-joined client | Windows (RDP) | You want an Active Directory forest to test against |
+| [`deployments/web-app`](deployments/web-app) | 1 Ubuntu web + 1 Ubuntu DB + 1 Ubuntu client | Ubuntu (SSH) | You want a plain three-tier Linux stack |
+| [`deployments/custom`](deployments/custom) | Whatever you configure | Either, both, or neither | You want full control — this is the pre-split behaviour |
+
+Every deployment also builds the shared infrastructure: VPC with four subnet
+tiers, NAT, Route 53 private zone, KMS key, IAM, the consolidated Secrets Manager
+secret, and the **Ansible control node**.
+
+```bash
+cd deployments/web-app
+cp terraform.tfvars.example terraform.tfvars
+$EDITOR terraform.tfvars          # at minimum: bastion_allowed_cidrs
+terraform init && terraform apply
+```
+
+### Fixed vs. exposed
+
+`adds` and `web-app` **hardcode the estate's shape** — the machine list, the role
+of each machine, which bastion exists — and expose only what legitimately varies
+per operator: region, CIDRs, AZs, admin CIDRs, instance sizes, credentials, and
+the Ansible repo settings. That is the point of them: the shape is the
+deployment's identity, and it is checked into git rather than living in an
+un-versioned `terraform.tfvars`.
+
+If you need a different shape, use `deployments/custom` — do not edit the fixed
+ones. `custom` exposes all 71 estate inputs and is a drop-in replacement for the
+old repository root, so an existing `terraform.tfvars` works there unchanged.
+
+### Why two writable DCs need two different roles
+
+`windows_server_roles` in the `adds` deployment is `["dc", "adc", "rodc",
+"client"]`, not `["dc", "dc", "rodc", "client"]`. The Ansible playbook
+`windows-adds.yml` runs `microsoft.ad.domain`, which **creates a forest**, against
+every host in `role_dc` — so two hosts tagged `Role=dc` would each build their own
+`alcor.co.in` rather than one joining the other. `role_adc` is promoted into the
+**existing** forest by `windows-adc.yml` (`microsoft.ad.domain_controller`,
+writable). Order matters: `dc` must be first, and the estate module enforces it.
 
 ---
 
@@ -129,30 +185,45 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
 
 ```
 .
-├── main.tf                 # root: wires modules together, KMS key, random suffix
-├── variables.tf            # all root inputs
-├── outputs.tf              # key outputs (network, DNS, hosts, secrets, control node)
-├── providers.tf            # AWS provider + default_tags
-├── versions.tf             # required_version, providers, local backend
-├── terraform.tfvars.example
-├── .gitignore
+├── deployments/                # ROOT MODULES — run terraform from one of these
+│   ├── adds/                   #   AD forest: dc + adc + rodc + client, Windows bastion
+│   ├── web-app/                #   Ubuntu web + db + client, Ubuntu bastion
+│   └── custom/                 #   every knob exposed (the pre-split root)
+│       ├── main.tf             #   naming + estate call
+│       ├── variables.tf        #   mirrors modules/estate/variables.tf + naming inputs
+│       ├── outputs.tf          #   passthrough of the estate outputs
+│       ├── providers.tf        #   AWS provider + default_tags
+│       ├── versions.tf         #   required_version, providers, local backend
+│       └── terraform.tfvars.example
+├── control-repo/               # SEPARATE git repo (ZMS-AWS-Ansible-2), gitignored here
 ├── README.md
 └── modules/
-    ├── naming/             # standardised names + merged tags (locals only, no resources)
-    ├── network/            # VPC, IGW, NAT GWs, 4 subnet tiers, route tables, VPC endpoints
-    ├── dns/                # Route 53 private hosted zone + dynamic A records
-    ├── keypair/            # TLS key pair + aws_key_pair + local .pem (+ optional SSM)
-    ├── deployment/         # instance IAM role/profile (SSM core + optional S3 read)
-    ├── secrets/            # one consolidated Secrets Manager secret (SSH key + WinRM JSON)
-    ├── ansible-control/    # private Ansible control node + cloud-init.yaml
-    ├── bastion/            # Ubuntu bastion (single SSH entry point)
-    ├── bastion-windows/    # optional Windows bastion (RDP entry point)
-    ├── compute-amazonlinux/ # Amazon Linux 2023 workloads
-    ├── compute-ubuntu/     # Ubuntu 24.04 workloads
-    ├── compute-sles/       # optional SLES 15 SP7 / 16 workloads
-    ├── compute-rhel/       # optional RHEL 8 / 9 / 10 workloads
-    └── compute-windows/    # Windows Server 2019 + 2022 workloads
+    ├── estate/                 # composes everything below into one estate
+    │   ├── main.tf             #   KMS key, random suffix, all module wiring
+    │   ├── variables.tf        #   the 73 estate inputs
+    │   ├── outputs.tf          #   51 outputs
+    │   └── templates/          #   connection-details.tftpl
+    ├── naming/                 # standardised names + merged tags (locals only, no resources)
+    ├── network/                # VPC, IGW, NAT GWs, 4 subnet tiers, route tables, VPC endpoints
+    ├── dns/                    # Route 53 private hosted zone + dynamic A records
+    ├── keypair/                # TLS key pair + aws_key_pair + local .pem (+ optional SSM)
+    ├── deployment/             # instance IAM role/profile (SSM core + optional S3 read)
+    ├── secrets/                # one consolidated Secrets Manager secret (JSON)
+    ├── ansible-control/        # private Ansible control node + cloud-init.yaml
+    ├── bastion/                # Ubuntu bastion (SSH entry point)
+    ├── bastion-windows/        # Windows bastion (RDP entry point)
+    ├── compute-amazonlinux/    # Amazon Linux 2023 workloads
+    ├── compute-ubuntu/         # Ubuntu 24.04 workloads
+    ├── compute-sles/           # SLES 15 SP7 / 16 workloads
+    ├── compute-rhel/           # RHEL 8 / 9 / 10 workloads
+    └── compute-windows/        # Windows Server 2019 + 2022 workloads
 ```
+
+**`modules/naming` is called from the root, not from `modules/estate`.** Each
+deployment's `providers.tf` needs the merged tag map for `default_tags`, and a
+provider configuration must not depend on an output of a module it is itself
+configuring. The root therefore resolves naming and passes `base_name` + `tags`
+down into the estate.
 
 ---
 
@@ -160,7 +231,8 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
 
 | Module | Purpose | Key resources |
 |---|---|---|
-| `naming` | Single source of truth for names + merged tags. No AWS resources. | locals only (`base_name`, `tags`) |
+| `estate` | Composes every module below into one complete estate. Owns the random suffix and the optional KMS key. Declares no provider and no backend — that is the root's job. | `random_string`, `aws_kms_key`/`aws_kms_alias`, `local_file`, and the 13 module calls |
+| `naming` | Single source of truth for names + merged tags. No AWS resources. Called from each ROOT, not from `estate`. | locals only (`base_name`, `tags`) |
 | `network` | VPC, internet gateway, per-AZ NAT, four subnet tiers, route tables, VPC endpoints. | `aws_vpc`, `aws_internet_gateway`, `aws_subnet` ×4 tiers, `aws_eip`/`aws_nat_gateway`, `aws_route_table`/`aws_route`, `aws_vpc_endpoint` (interface + s3), endpoint SG |
 | `keypair` | Generates an SSH key pair; writes the private key locally; optional SSM mirror. | `tls_private_key`, `aws_key_pair`, `local_sensitive_file`, optional `aws_ssm_parameter` |
 | `deployment` | IAM instance profile for managed hosts: SSM core (+ scoped S3 read). | `aws_iam_role`, `aws_iam_role_policy_attachment`, optional `aws_iam_role_policy`, `aws_iam_instance_profile` |
@@ -209,29 +281,50 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
 
 ## Quick start
 
-```bash
-cp terraform.tfvars.example terraform.tfvars
+Choose a deployment and run Terraform **from that directory**.
 
-# Minimum edits required before apply:
-#   bastion_allowed_cidrs  = ["YOUR.ADMIN.IP/32"]   # 0.0.0.0/0 allowed but discouraged
-#   windows_admin_password = "..."                  # or export TF_VAR_windows_admin_password
+```bash
+# An Active Directory forest (2 writable DCs + RODC + client)
+cd deployments/adds
+cp terraform.tfvars.example terraform.tfvars
+# Minimum edits:
+#   bastion_allowed_cidrs  = ["YOUR.ADMIN.IP/32"]
+#   windows_admin_password / dsrm_password   (or export TF_VAR_*)
+
+# ...or a three-tier Ubuntu stack
+cd deployments/web-app
+cp terraform.tfvars.example terraform.tfvars
+# Minimum edit:
+#   bastion_allowed_cidrs  = ["YOUR.ADMIN.IP/32"]
+
+# ...or full control
+cd deployments/custom
+cp terraform.tfvars.example terraform.tfvars
 
 terraform init
 terraform plan
 terraform apply
 ```
 
-After apply, the single consolidated Ansible credentials secret is already populated
-(SSH key + WinRM account) — see [Ansible control node](#ansible-control-node--software-management).
+After apply, the consolidated Ansible credentials secret is already populated —
+see [Ansible control node](#ansible-control-node--software-management). The
+generated `connection-details.txt` and the `.pem` land in the deployment
+directory you applied from.
 
 ---
 
 ## State backend
 
-State is stored on the **local filesystem** (`backend "local"` in `versions.tf`,
-path `terraform.tfstate`). No bucket or lock table is required.
+State is stored on the **local filesystem** (`backend "local"` in each
+deployment's `versions.tf`, path `terraform.tfstate`). No bucket or lock table is
+required.
+
+**Each deployment has its own independent state file**, in its own directory.
+That is what lets `adds`, `web-app` and `custom` be applied and destroyed without
+touching one another — there is no shared state and no workspace juggling.
 
 ```bash
+cd deployments/web-app
 terraform init                                   # uses ./terraform.tfstate
 terraform init -backend-config="path=/secure/loc/terraform.tfstate"   # relocate
 ```
@@ -419,11 +512,19 @@ can leave the list populated and switch the family back on later. A role list ma
 1–10 entries, or be empty when its family is disabled.
 
 **The first `windows_server_roles` entry must be `"dc"`.** `windows-adds.yml` builds the
-AD forest on the `role_dc` host and every later Windows play (domain-join, RODC, IIS,
-share, client) assumes that domain exists, so the forest-root DC is always Windows
-instance 1. `["web", "dc"]` is rejected at plan time.
+AD forest on the `role_dc` host and every later Windows play (additional DC, domain-join,
+RODC, IIS, share, client) assumes that domain exists, so the forest-root DC is always
+Windows instance 1. `["web", "dc"]` is rejected at plan time.
 
-A Windows server whose role is **`dc`** or **`rodc`** additionally carries
+**Use `"adc"`, not a second `"dc"`, for an additional writable domain controller.**
+`windows-adds.yml` runs `microsoft.ad.domain`, which CREATES a forest, against every
+host in `role_dc` — two hosts tagged `Role=dc` therefore build two separate
+`alcor.co.in` forests instead of one DC joining the other. `role_adc` is promoted into
+the existing forest by `windows-adc.yml` (`microsoft.ad.domain_controller`, writable);
+`role_rodc` is the read-only equivalent. Allowed Windows roles are
+`dc`, `adc`, `rodc`, `fileshare`, `web`, `client`.
+
+A Windows server whose role is **`dc`**, **`adc`** or **`rodc`** additionally carries
 **`Domain_Controller = Enabled`**. Linux instances also carry a **`Distro`** tag
 (`amazon` / `ubuntu` / `sles` / `rhel`) and an **`OSVersion`** tag for the multi-release
 families — `Distro` drives the SSH login user in Ansible (`ubuntu` → `ubuntu`, all
@@ -636,7 +737,7 @@ requires. On Linux/macOS the equivalent is `chmod 600 <key_name>.pem`.
 | `bastion_allowed_cidrs` | list(string) | — (**required**) | SSH source CIDRs (≥1); `0.0.0.0/0` allowed but discouraged. |
 | `amazon_linux_server_roles` | list(string) | `["db","web"]` | One entry per Amazon Linux server (**≥2**); lowercase role → `Role` tag → `role_<value>` group. |
 | `ubuntu_server_roles` | list(string) | `["db","web"]` | One entry per Ubuntu server (**≥2**); lowercase role → `Role` tag / group. |
-| `windows_server_roles` | list(string) | `["dc","web"]` | One entry per Windows server (**≥2**); `dc` also gets `Domain_Controller=Enabled`. |
+| `windows_server_roles` | list(string) | `["dc","web"]` | One entry per Windows server; first entry must be `dc`. Allowed: `dc`, `adc` (additional writable DC), `rodc`, `fileshare`, `web`, `client`. `dc`/`adc`/`rodc` also get `Domain_Controller=Enabled`. |
 | `linux_instance_type` | string | `t3.medium` | Size for all Linux servers. |
 | `windows_instance_type` | string | `t3.large` | Size for all Windows servers. |
 | `amazon_linux_ami_ssm_parameter` | string | AL2023 SSM param | Amazon Linux AMI source. |
@@ -760,8 +861,11 @@ A condensed view of each module's variables (root passes these via the wiring in
 
 ## Bring-up & apply order
 
-1. `cp terraform.tfvars.example terraform.tfvars` and set `bastion_allowed_cidrs` +
-   `windows_admin_password`.
+0. `cd deployments/<adds|web-app|custom>` — Terraform is never run from the
+   repository root.
+1. `cp terraform.tfvars.example terraform.tfvars` and set `bastion_allowed_cidrs`
+   (+ `windows_admin_password` and `dsrm_password` for `adds` or a Windows-enabled
+   `custom`).
 2. `terraform init`
 3. `terraform apply` — VPC, subnets (incl. management), NAT, endpoints, bastion,
    compute, IAM, KMS, key pair, secrets containers, Ansible control node, DNS.
@@ -774,10 +878,14 @@ A condensed view of each module's variables (root passes these via the wiring in
 ## Tear-down
 
 ```bash
+cd deployments/<the one you applied>
 terraform destroy
 ```
 
 Notes:
+
+- Destroy each deployment from **its own** directory. They share no state, so
+  destroying one leaves the others untouched.
 
 - Secrets Manager honours `recovery_window_in_days` (default 7) — secrets enter a
   recovery window rather than deleting immediately. Set it to `0` (in the `secrets`
@@ -815,5 +923,54 @@ Notes:
 | WinRM auth fails from Ansible | Confirm the WinRM secret value was set out of band and the control node SG rule (5986) is present (`enable_ansible_control = true`). |
 | Ansible inventory empty | Confirm the control node role has `ec2:Describe*` and instances carry `OS`/`Role` tags. |
 | Two applies clobber state | Local backend has no locking — run Terraform from one place only. |
+| Ansible converging the wrong estate's hosts | Two deployments share an account+region and the control node predates the `ANSIBLE_ESTATE` filter. Give each deployment a distinct `environment` and rebuild the control node — see [Running more than one deployment](#running-more-than-one-deployment). |
+| Second DC built its own forest | It was tagged `Role=dc`. Use `"adc"` for an additional writable DC — see [Compute](#compute--linux--windows). |
 | `random_suffix_length` error | Must be between 5 and 7. |
 ```
+
+---
+
+## Running more than one deployment
+
+The three deployments are independent stacks — separate state, separate VPC,
+separate key pair, separate Secrets Manager secret, separate Ansible control
+node. Two things need attention if you run more than one at the same time.
+
+### 1. Give each one a distinct `environment`
+
+`environment` is the second segment of every resource name **and** the value of
+the `Environment` tag. The defaults already differ (`adds`, `webapp`, `dev`), so
+just do not set them all to the same string.
+
+That tag is what keeps the Ansible control nodes apart. The dynamic inventory
+(`control-repo/inventory/aws_ec2.yml`) filters on it:
+
+```yaml
+filters:
+  instance-state-name: running
+  tag:ManagedBy: Terraform
+  tag:Environment: "{{ lookup('ansible.builtin.env', 'ANSIBLE_ESTATE') | default('*', true) }}"
+```
+
+`ANSIBLE_ESTATE` is written into `/etc/ansible/estate.env` by the control node's
+cloud-init, from this deployment's `Environment` tag. Without it a control node
+discovers **every** `ManagedBy=Terraform` instance in the account and region —
+and `windows-domain-join.yml` (which targets `os_windows`) would try to join
+another estate's machines to its forest.
+
+The `'*'` fallback is deliberate. An EC2 tag filter accepts wildcards, so a
+control node built before this variable existed keeps its old behaviour instead
+of matching nothing and silently reporting an empty inventory. **A control node
+picks the isolation up only when it is rebuilt** — cloud-init runs at first boot.
+
+### 2. Non-overlapping CIDRs, and the cost
+
+The defaults are `10.190.0.0/16` (custom), `10.191.0.0/16` (web-app) and
+`10.192.0.0/16` (adds). They only strictly need to differ if you intend to peer
+them, but keeping them distinct costs nothing and avoids a surprise later.
+
+Each deployment is a *complete* estate, so running all three means three VPCs,
+three control nodes, three KMS keys and three sets of NAT gateways. The two fixed
+deployments default to `single_nat_gateway = true` for that reason; `custom`
+keeps the HA default of one NAT per AZ. NAT gateways dominate the standing cost
+of an idle lab — destroy what you are not using.
