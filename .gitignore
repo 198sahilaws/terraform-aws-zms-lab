@@ -1,39 +1,77 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# ZMS AWS Lab
+#
+# LAYOUT NOTE. Terraform is run from deployments/adds, deployments/web-app and
+# deployments/custom — each is its own root module with its own state, its own
+# terraform.tfvars, its own generated .pem and its own connection-details.txt.
+#
+# The Terraform patterns below deliberately have NO leading slash, so git
+# applies them at EVERY depth: `*.tfstate` catches deployments/web-app/
+# terraform.tfstate exactly as it caught ./terraform.tfstate before the split.
+# Do NOT "fix" this by adding deployments/*/... duplicates — the generic form
+# already covers every deployment, including ones added later.
+# ─────────────────────────────────────────────────────────────────────────────
+
 # ── Terraform ───────────────────────────────────────────────────────────────
-# Local provider/module cache and plugins
-**/.terraform/*
+# Provider/module cache, downloaded per deployment directory by `terraform init`
 .terraform/
 .terraform.tfstate.lock.info
 
-# State files (this stack uses the LOCAL backend — never commit state)
+# State files (every deployment uses the LOCAL backend — never commit state).
+# State contains the generated PRIVATE KEY and secret ARNs in plaintext.
 *.tfstate
 *.tfstate.*
 *.tfstate.backup
 terraform.tfstate.d/
 
-# Generated connection summary (contains instance IDs / IPs)
+# Generated connection summary (instance IDs, private IPs, SSH/RDP hints)
 connection-details.txt
 
-# Plan output / crash logs
+# Plan output. A saved plan embeds the resolved VARIABLE VALUES, so it can carry
+# windows_admin_password / dsrm_password just as tfvars does — hence the wider
+# net than `*.tfplan` alone (a plan is commonly saved as `tfplan`, `plan.out`,
+# `tfplan.out` or `<name>.plan`, none of which `*.tfplan` matches).
 *.tfplan
 *.tfplan.*
+tfplan
+tfplan.*
+*.plan
+plan.out
+
+# Crash logs
 crash.log
 crash.*.log
 
-# Variable files — may contain secrets (windows_admin_password, etc.).
-# Keep the committed example; ignore everything else.
+# Variable files — carry secrets (windows_admin_password, dsrm_password, …).
+# Keep the committed per-deployment examples; ignore everything else.
+# NOTE: `*.tfvars` does not match `terraform.tfvars.example` (that ends in
+# `.example`), so the negation below is belt-and-braces, not load-bearing.
 *.tfvars
 *.tfvars.json
 !terraform.tfvars.example
+!*.tfvars.example
+
+# Local override files: Terraform merges these automatically and they are meant
+# to be machine-local, so committing one silently changes everyone's plan.
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
 
 # CLI config files that can hold credentials
 .terraformrc
 terraform.rc
 
-# Keep the dependency lock file tracked:
-# (do NOT ignore .terraform.lock.hcl — it pins provider versions for the team)
+# KEEP THE DEPENDENCY LOCK FILE TRACKED — one per deployment directory. It pins
+# provider versions for the team, and each root module resolves its own. The
+# negation is explicit so a future broad pattern cannot swallow it by accident.
+!.terraform.lock.hcl
+!deployments/*/.terraform.lock.hcl
 
 # ── Generated secrets / keys ────────────────────────────────────────────────
-# The keypair module writes the private key to ./<name>.pem (0600)
+# The keypair module writes the private key into the DEPLOYMENT directory it was
+# applied from (e.g. deployments/web-app/ss-webapp-key-<suffix>.pem, 0600),
+# unless private_key_path points somewhere else.
 *.pem
 *.ppk
 *.key
@@ -52,6 +90,11 @@ desktop.ini
 .vscode/
 *.iml
 
-
+# ── Repo-local ──────────────────────────────────────────────────────────────
+# control-repo/ is a SEPARATE git repository (ZMS-AWS-Ansible-2), cloned to
+# /opt/control-repo on the Ansible control node. It is not a submodule.
 control-repo/
 AZURE-PORT-BRIEF.md
+
+# Scratch area for files that could not be deleted from this working copy.
+_to_delete/
