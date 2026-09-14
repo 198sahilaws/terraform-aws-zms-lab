@@ -13,15 +13,37 @@
 #
 # Templatefile vars used: control_repo_url, control_repo_branch, aws_region,
 # secret_name, secret_arn, estate_tag.
-package_update: true
-package_upgrade: false
-packages:
-  - git
-  - python3-pip
-  - python3-boto3            # amazon.aws REQUIRES boto3/botocore
-  - software-properties-common
-
+#
+# THERE IS DELIBERATELY NO `packages:` BLOCK HERE, and that is the fix for
+# `cloud-init status: error`.
+#
+# cloud-init's package module runs exactly once, has no retry, and marks the
+# whole boot failed if a single name cannot be resolved. On a private subnet the
+# NAT route is not always usable at the moment it runs: on ip-10-188-30-95 every
+# archive fetch failed ("Network is unreachable" on IPv6, "connection timed out"
+# on IPv4), so apt had no package index. git, python3-boto3 and
+# software-properties-common were already baked into the AMI and so "succeeded";
+# python3-pip was not, could not be resolved, and took the whole module down:
+#   Failure when attempting to install packages:
+#     ['git', 'python3-pip', 'python3-boto3', 'software-properties-common']
+# Minutes later the very same repos worked fine. Nothing was actually broken —
+# cloud-init just reported a permanent error for a transient race, which is
+# worse than useless because it points every later investigation at the wrong
+# thing.
+#
+# zms-control-bootstrap.sh below installs the identical package list with a lock
+# timeout, tolerates failure, and is re-driven by a retry timer until it works.
+# Having cloud-init ALSO install them bought nothing and cost a false error.
 write_files:
+  # The VPC has no IPv6 egress, but the archive publishes AAAA records, so apt
+  # tries every IPv6 address first and waits for each to fail. That is most of
+  # the wall-clock time in the failure above and all of its noise.
+  - path: /etc/apt/apt.conf.d/99zms-force-ipv4
+    permissions: '0644'
+    owner: root:root
+    content: |
+      Acquire::ForceIPv4 "true";
+
   # Environment for the systemd units. systemd (like cron/sudo) has no shell
   # environment, so region + secret name must come from this EnvironmentFile.
   - path: /etc/ansible/estate.env
@@ -95,10 +117,29 @@ write_files:
       chown -R ubuntu:ubuntu "$REPO_DIR"
       chmod +x "$REPO_DIR"/scripts/*.sh 2>/dev/null || true
 
+      # ansible.cfg sets log_path=/var/log/ansible/ansible.log. Ansible resolves
+      # that BEFORE the play starts, so bootstrap.yml's own "ensure the log
+      # directory exists" task is too late to help the run that creates it —
+      # every early invocation printed "log file ... is not writeable and we
+      # cannot create it, aborting" and silently ran with no file log, which is
+      # exactly the run you most want a log of. Create it here, before the first
+      # ansible command of any kind.
+      install -d -o ubuntu -g ubuntu -m 0755 /var/log/ansible
+
       # Collections (amazon.aws, ansible.windows, microsoft.ad, ...) as the
       # service account, so bootstrap.yml and converge.sh find them later.
+      #
+      # cd first. ansible-galaxy picks up ansible.cfg from the CURRENT DIRECTORY,
+      # and this script runs from / under systemd. Without the cd, the repo's
+      # collections_path is never read and everything installs into
+      # ~ubuntu/.ansible/collections — a path that COLLECTIONS_PATHS
+      # (= /opt/control-repo/collections) excludes, so the collections are
+      # downloaded, reported as installed, and then invisible at runtime.
+      # -p states the destination outright so this does not silently depend on
+      # the cd surviving a future edit.
+      cd "$REPO_DIR" || exit 1
       sudo -u ubuntu env HOME=/home/ubuntu \
-        ansible-galaxy collection install -r "$REPO_DIR/requirements.yml" || exit 1
+        ansible-galaxy collection install -r requirements.yml -p collections || exit 1
 
       # Install and enable the repo's own units (self-converge + estate push).
       cp "$REPO_DIR"/systemd/ansible-*.service "$REPO_DIR"/systemd/ansible-*.timer \
