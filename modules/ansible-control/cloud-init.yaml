@@ -117,14 +117,29 @@ write_files:
       chown -R ubuntu:ubuntu "$REPO_DIR"
       chmod +x "$REPO_DIR"/scripts/*.sh 2>/dev/null || true
 
-      # ansible.cfg sets log_path=/var/log/ansible/ansible.log. Ansible resolves
-      # that BEFORE the play starts, so bootstrap.yml's own "ensure the log
-      # directory exists" task is too late to help the run that creates it —
-      # every early invocation printed "log file ... is not writeable and we
-      # cannot create it, aborting" and silently ran with no file log, which is
-      # exactly the run you most want a log of. Create it here, before the first
-      # ansible command of any kind.
+      # Runtime directories, ubuntu-owned. BOTH systemd units declare
+      # User=ubuntu, so neither reconverge.sh nor notify-result.sh can create
+      # anything under /var/log themselves — notify-result.sh's `mkdir -p` runs
+      # as ubuntu and fails silently, then its append dies with
+      #   /opt/control-repo/scripts/notify-result.sh: line 17:
+      #   /var/log/ansible/converge-status.log: No such file or directory
+      # so the one file a CloudWatch alarm is supposed to watch never exists.
+      # Root has to do this, here, at build time.
+      #
+      # /var/log/ansible: ansible.cfg sets log_path=/var/log/ansible/ansible.log
+      # and ansible resolves it BEFORE the play starts, so bootstrap.yml's own
+      # "ensure the log directory exists" task is too late to help the run that
+      # creates it — every early invocation printed "log file ... is not
+      # writeable and we cannot create it, aborting" and silently ran with no
+      # file log, which is exactly the run you most want a log of.
+      #
+      # /var/tmp/ansible_facts: fact_caching_connection. /var/tmp is 1777 so
+      # ubuntu could create it, but whoever gets there first owns it — and a
+      # `sudo ./scripts/collect-debug.sh` gets there first, creating it as root
+      # and disabling fact caching for the service user from then on. Claim it
+      # for ubuntu up front.
       install -d -o ubuntu -g ubuntu -m 0755 /var/log/ansible
+      install -d -o ubuntu -g ubuntu -m 0755 /var/tmp/ansible_facts
 
       # Collections (amazon.aws, ansible.windows, microsoft.ad, ...) as the
       # service account, so bootstrap.yml and converge.sh find them later.

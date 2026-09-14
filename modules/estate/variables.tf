@@ -463,7 +463,7 @@ variable "windows_instance_type" {
 variable "windows_server_roles" {
   description = "One entry per Windows server (list length = count, 1-10). Lowercase canonical role -> Role tag / role_<value> group; a \"dc\", \"adc\" or \"rodc\" role also gets Domain_Controller=Enabled. Allowed Windows roles: dc (forest root), adc (additional writable DC), rodc (read-only DC), fileshare, web, client. The FIRST entry must be \"dc\". e.g. [\"dc\", \"web\"]."
   type        = list(string)
-  default     = ["dc", "web"]
+  default     = []
 
   validation {
     condition     = length(var.windows_server_roles) <= 10
