@@ -1,14 +1,24 @@
 #cloud-config
-# Corrected control-node bootstrap for the ZMS-AWS-Ansible-2 (push) repo.
-# Drop-in replacement for modules/ansible-control/cloud-init.yaml in the
-# Terraform repo. Templatefile vars used: control_repo_url, control_repo_branch,
-# aws_region, secret_name, secret_arn.
+# Control-node bootstrap for the ZMS-AWS-Ansible-2 (push) repo.
+#
+# Design note: the previous version did all of this inline in runcmd, which is
+# fire-and-once. If apt was still locked by unattended-upgrades, or the NAT
+# route / DNS was not ready when git ran, the clone failed, the estate systemd
+# timers were never installed, and the node sat there permanently empty with no
+# way to recover except rebuilding it. cloud-init never retries runcmd.
+#
+# So the work now lives in an idempotent script driven by a retry timer that
+# disables itself once it succeeds. Everything is logged to
+# /var/log/zms-control-bootstrap.log.
+#
+# Templatefile vars used: control_repo_url, control_repo_branch, aws_region,
+# secret_name, secret_arn, estate_tag.
 package_update: true
 package_upgrade: false
 packages:
   - git
   - python3-pip
-  - python3-boto3            # amazon.aws REQUIRES boto3/botocore (was missing)
+  - python3-boto3            # amazon.aws REQUIRES boto3/botocore
   - software-properties-common
 
 write_files:
@@ -29,24 +39,113 @@ write_files:
       ANSIBLE_ESTATE=${estate_tag}
       CONTROL_REPO_DIR=/opt/control-repo
 
+  - path: /usr/local/sbin/zms-control-bootstrap.sh
+    permissions: '0755'
+    owner: root:root
+    content: |
+      #!/usr/bin/env bash
+      # Idempotent. Safe to re-run by hand at any time:
+      #   sudo /usr/local/sbin/zms-control-bootstrap.sh
+      # Exits non-zero on a recoverable failure so the retry timer tries again.
+      set -o pipefail
+      exec >>/var/log/zms-control-bootstrap.log 2>&1
+      echo "=== $(date -Is) bootstrap run starting ==="
+      set -x
+
+      REPO_URL='${control_repo_url}'
+      REPO_BRANCH='${control_repo_branch}'
+      REPO_DIR=/opt/control-repo
+
+      if [ -z "$REPO_URL" ]; then
+        echo "control_repo_url is empty - no Ansible automation configured."
+        systemctl disable --now zms-control-bootstrap.timer || true
+        exit 0
+      fi
+
+      # Session Manager (private node, reachable without SSH).
+      systemctl enable --now amazon-ssm-agent 2>/dev/null \
+        || systemctl enable --now snap.amazon-ssm-agent.amazon-ssm-agent.service 2>/dev/null \
+        || true
+
+      # apt is frequently locked by unattended-upgrades in the first minutes of
+      # boot. Lock::Timeout makes apt wait instead of failing outright.
+      APT="apt-get -o DPkg::Lock::Timeout=300"
+      export DEBIAN_FRONTEND=noninteractive
+      $APT update -y || true
+      $APT install -y git python3-pip python3-boto3 software-properties-common || true
+
+      # ansible-core from the PPA (Ubuntu's archive version lags badly).
+      if ! command -v ansible-playbook >/dev/null 2>&1; then
+        add-apt-repository --yes --update ppa:ansible/ansible || true
+        $APT install -y ansible || true
+      fi
+      if ! command -v ansible-playbook >/dev/null 2>&1; then
+        echo "ansible-playbook still not installed - will retry."
+        exit 1
+      fi
+
+      # Clone, or fast-forward an existing clone to the pinned branch.
+      if [ -d "$REPO_DIR/.git" ]; then
+        git -C "$REPO_DIR" fetch --prune origin || exit 1
+        git -C "$REPO_DIR" checkout "$REPO_BRANCH" || exit 1
+        git -C "$REPO_DIR" reset --hard "origin/$REPO_BRANCH" || exit 1
+      else
+        git clone -b "$REPO_BRANCH" "$REPO_URL" "$REPO_DIR" || exit 1
+      fi
+      chown -R ubuntu:ubuntu "$REPO_DIR"
+      chmod +x "$REPO_DIR"/scripts/*.sh 2>/dev/null || true
+
+      # Collections (amazon.aws, ansible.windows, microsoft.ad, ...) as the
+      # service account, so bootstrap.yml and converge.sh find them later.
+      sudo -u ubuntu env HOME=/home/ubuntu \
+        ansible-galaxy collection install -r "$REPO_DIR/requirements.yml" || exit 1
+
+      # Install and enable the repo's own units (self-converge + estate push).
+      cp "$REPO_DIR"/systemd/ansible-*.service "$REPO_DIR"/systemd/ansible-*.timer \
+        /etc/systemd/system/ || exit 1
+      systemctl daemon-reload
+      systemctl enable --now ansible-bootstrap.timer ansible-estate.timer || exit 1
+
+      # First self-converge now (writes the SSH key, verifies inventory). The
+      # estate timer then pushes once managed hosts have finished their own
+      # user-data, e.g. the Windows WinRM listener.
+      systemctl start --no-block ansible-bootstrap.service || true
+
+      echo "=== $(date -Is) bootstrap complete - disabling retry timer ==="
+      systemctl disable --now zms-control-bootstrap.timer || true
+
+  - path: /etc/systemd/system/zms-control-bootstrap.service
+    permissions: '0644'
+    owner: root:root
+    content: |
+      [Unit]
+      Description=ZMS control-node bootstrap (clone control repo, install ansible and estate timers)
+      Wants=network-online.target
+      After=network-online.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/zms-control-bootstrap.sh
+      TimeoutStartSec=1800
+
+  - path: /etc/systemd/system/zms-control-bootstrap.timer
+    permissions: '0644'
+    owner: root:root
+    content: |
+      [Unit]
+      Description=Retry the ZMS control-node bootstrap until it succeeds
+
+      [Timer]
+      OnBootSec=2min
+      OnUnitActiveSec=5min
+      Unit=zms-control-bootstrap.service
+
+      [Install]
+      WantedBy=timers.target
+
 runcmd:
-  # Session Manager (private node reachable without SSH).
-  - [ bash, -c, "systemctl enable --now amazon-ssm-agent 2>/dev/null || systemctl enable --now snap.amazon-ssm-agent.amazon-ssm-agent.service 2>/dev/null || true" ]
-  # ansible-core + ansible-galaxy (idempotent if already present).
-  - [ bash, -c, "command -v ansible-playbook >/dev/null 2>&1 || (add-apt-repository --yes --update ppa:ansible/ansible && apt-get install -y ansible)" ]
-%{ if control_repo_url != "" ~}
-  # Clone the control repo (ZMS-AWS-Ansible-2) and make it ubuntu-owned.
-  - [ bash, -c, "test -d /opt/control-repo/.git || git clone -b ${control_repo_branch} ${control_repo_url} /opt/control-repo" ]
-  - [ bash, -c, "chown -R ubuntu:ubuntu /opt/control-repo && chmod +x /opt/control-repo/scripts/reconverge.sh 2>/dev/null || true" ]
-  # Install repo-local collections (amazon.aws, ansible.windows, microsoft.ad, ...).
-  - [ bash, -c, "cd /opt/control-repo && sudo -u ubuntu ansible-galaxy collection install -r requirements.yml" ]
-  # Install + enable the repo's systemd timers (self-converge + estate push).
-  - [ bash, -c, "cp /opt/control-repo/systemd/ansible-*.service /opt/control-repo/systemd/ansible-*.timer /etc/systemd/system/ && systemctl daemon-reload" ]
-  - [ bash, -c, "systemctl enable --now ansible-bootstrap.timer ansible-estate.timer" ]
-  # First-boot self-converge NOW (writes the SSH key, verifies inventory); the
-  # estate timer (OnBootSec=10min) then pushes site.yml once the managed hosts
-  # have finished their own user-data (e.g. the Windows WinRM listener).
-  - [ bash, -c, "systemctl start ansible-bootstrap.service || true" ]
-%{ else ~}
-  - [ bash, -c, "echo 'WARNING: control_repo_url is empty — no Ansible automation was configured.' >&2" ]
-%{ endif ~}
+  - [ bash, -c, "systemctl daemon-reload" ]
+  - [ bash, -c, "systemctl enable zms-control-bootstrap.timer" ]
+  # Run once immediately; the timer covers us if this attempt fails.
+  - [ bash, -c, "systemctl start --no-block zms-control-bootstrap.service" ]
+  - [ bash, -c, "systemctl start zms-control-bootstrap.timer" ]

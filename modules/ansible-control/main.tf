@@ -150,6 +150,14 @@ resource "aws_instance" "control" {
     tags        = merge(var.tags, { Name = "${var.name_prefix}-ansible-control-root${local.sfx}" })
   }
 
+  # Without this, editing cloud-init.yaml updates the user_data ATTRIBUTE in
+  # place and leaves the running instance untouched — cloud-init only executes
+  # user-data on first boot, so the fix appears to apply cleanly and changes
+  # nothing on the box. Replacing the node is the only way a bootstrap edit
+  # takes effect. The control node holds no state worth keeping (the repo is
+  # re-cloned, the SSH key comes from Secrets Manager), so replacement is safe.
+  user_data_replace_on_change = true
+
   user_data = templatefile("${path.module}/cloud-init.yaml", {
     control_repo_url    = var.control_repo_url
     control_repo_branch = var.control_repo_branch
