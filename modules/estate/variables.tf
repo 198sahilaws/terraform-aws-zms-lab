@@ -478,7 +478,11 @@ variable "windows_server_roles" {
     # forest on role_dc and every other Windows play depends on that domain
     # already existing, so the DC has to be instance 1 — not merely present
     # somewhere in the list.
-    condition     = length(var.windows_server_roles) == 0 || var.windows_server_roles[0] == "dc"
+    #
+    # try() is required, not decorative: HCL's || does NOT short-circuit around
+    # errors, so [0] is still indexed on an empty list and raises "Invalid
+    # index" before the || is ever applied. The length() guard alone is a no-op.
+    condition     = length(var.windows_server_roles) == 0 || try(var.windows_server_roles[0], null) == "dc"
     error_message = "The FIRST entry of windows_server_roles must be \"dc\" - the forest root domain controller is always the first Windows server. Example: [\"dc\", \"rodc\", \"web\"]."
   }
 }

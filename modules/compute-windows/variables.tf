@@ -79,7 +79,11 @@ variable "windows_server_roles" {
   validation {
     # The forest-root DC must be instance 1: windows-adds.yml builds the forest
     # on role_dc and every later Windows play assumes that domain exists.
-    condition     = length(var.windows_server_roles) == 0 || var.windows_server_roles[0] == "dc"
+    #
+    # try() is required, not decorative: HCL's || does NOT short-circuit around
+    # errors, so [0] is still indexed on an empty list and raises "Invalid
+    # index" before the || is ever applied. The length() guard alone is a no-op.
+    condition     = length(var.windows_server_roles) == 0 || try(var.windows_server_roles[0], null) == "dc"
     error_message = "The FIRST entry of windows_server_roles must be \"dc\"."
   }
 }
