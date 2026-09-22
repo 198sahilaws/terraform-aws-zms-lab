@@ -21,8 +21,20 @@ variable "vpc_id" {
 }
 
 variable "vpc_cidr" {
-  description = "VPC CIDR. Instances accept all inbound from this range; non-VPC inbound is dropped by the default deny."
+  description = "Primary trusted range. Instances accept all inbound from it; anything else is dropped by the default deny. Normally the whole VPC CIDR — but it is only ever read by the security group below, so a caller that wants a narrower blast radius can pass a sub-range instead. deployments/multi-environment-ring-fencing does exactly that: each environment ring gets its own supernet here, which is what stops PROD talking to DEV."
   type        = string
+}
+
+variable "trusted_cidrs" {
+  description = "Additional ranges allowed all-inbound alongside vpc_cidr. Default [] makes the ingress rule byte-identical to passing vpc_cidr alone, so existing deployments see no diff. The ring-fenced estate uses it to re-admit the shared public and management subnets after narrowing vpc_cidr — without it the bastion could not SSH in and Ansible could not reach the hosts."
+  type        = list(string)
+  default     = []
+}
+
+variable "name_by_role" {
+  description = "Name instances \"{name_prefix}-{role}\" instead of \"{name_prefix}-ubuntu-{index}\". Only safe when every role value is unique, which a precondition on the instance enforces. Intended for topologies with exactly one host per role, where \"zms-ring-prod-web\" is far more useful than \"zms-ring-prod-ubuntu-1\". The for_each KEY is unchanged either way, so flipping this renames in place — it does not replace instances."
+  type        = bool
+  default     = false
 }
 
 variable "subnet_ids" {

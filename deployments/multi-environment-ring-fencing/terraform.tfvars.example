@@ -1,0 +1,115 @@
+###############################################################################
+# multi-environment-ring-fencing — copy to terraform.tfvars and edit.
+#
+# The same three-tier service desk, built two or three times over, each copy in
+# its own subnets behind its own security group and unable to reach the others.
+#
+#   per ring:  web :8090  ->  middleware :8091  ->  db :3306   (+ a client host)
+#   shared:    1 Ubuntu bastion  +  1 Ansible control node
+#
+#   3 rings = 14 instances.  2 rings = 10.
+#
+# The tier list is FIXED by this deployment. To change it, use ../custom.
+#
+# MINIMUM EDIT before apply:  bastion_allowed_cidrs
+###############################################################################
+
+# --- Naming ------------------------------------------------------------------
+name_prefix = "zms"
+
+# The ESTATE's name, not one of the rings below. It is the Environment tag, and
+# the Ansible control node uses it to tell this estate apart from the others in
+# the same account. Setting it to "prod" would be actively misleading.
+environment = "ringfence"
+
+project     = "zms-aws-lab"
+owner       = "platform-team"
+cost_center = "engineering"
+
+tags = {
+  Team = "ZMS"
+}
+
+# --- THE RINGS ---------------------------------------------------------------
+#
+# Two minimum, three maximum. Names must be lowercase alphanumeric (2-12 chars):
+# they become the AppEnv tag, part of every subnet and instance name, and a DNS
+# label. "prod"/"uat"/"dev" is the default; "production"/"staging", "blue"/
+# "green", "tenanta"/"tenantb" all work equally well.
+#
+# LIST POSITION PICKS THE ADDRESS BLOCK, derived from vpc_cidr:
+#   position 0 -> 10.90.16.0/20     position 1 -> 10.90.32.0/20
+#   position 2 -> 10.90.48.0/20     (shared admin block is 10.90.0.0/20)
+#
+# and within a ring the four tiers take the first four /24s of that /20, in tier
+# order: web, middleware, db, client.
+#
+# Appending a ring is safe. Reordering or deleting one renumbers every ring
+# after it, which replaces its subnets and therefore every instance in it. Pin
+# `cidr` on a ring if you need to reorder the list without moving it.
+
+environments = [
+  { name = "prod" },
+  { name = "uat" },
+  { name = "dev" },
+]
+
+# Two rings instead of three — roughly a third cheaper, same lesson:
+# environments = [
+#   { name = "prod" },
+#   { name = "dev" },
+# ]
+
+# Per-ring overrides. instance_type applies to that ring's four hosts only, so a
+# dev ring can run small while prod stays honest. cidr pins the supernet and
+# breaks the coupling to list position — it must sit inside vpc_cidr and must
+# not overlap another ring or the shared 10.90.0.0/20.
+# environments = [
+#   { name = "prod", instance_type = "t3.medium" },
+#   { name = "uat",  instance_type = "t3.small" },
+#   { name = "dev",  instance_type = "t3.small", cidr = "10.90.96.0/20" },
+# ]
+
+# --- Region & network --------------------------------------------------------
+aws_region         = "eu-west-3"
+vpc_cidr           = "10.90.0.0/16" # adds=10.192, web-app=10.191, custom=10.0
+availability_zones = []             # [] = first az_count AZs in the region
+
+# 1 AZ by default. The separation this estate demonstrates is horizontal
+# (between rings); spreading a ring's tiers across AZs only adds a cross-AZ hop
+# to every web->middleware->db call. Raise it only to exercise that dimension.
+az_count = 1
+
+enable_nat_gateway = true
+single_nat_gateway = true # false = one NAT per AZ (HA, ~2x the standing cost)
+
+private_dns_zone_name = "ringfence.internal.local"
+
+# --- REQUIRED: who may SSH to the shared bastion -----------------------------
+bastion_allowed_cidrs = ["YOUR.ADMIN.IP/32"]
+
+# --- Sizing ------------------------------------------------------------------
+ubuntu_instance_type  = "t3.medium" # default for ring hosts
+bastion_instance_type = "t3.micro"
+
+# This control node converges every ring, so it works harder than in a
+# single-environment estate.
+ansible_control_instance_type = "t3.medium"
+ansible_repo_volume_size      = 20
+
+# --- Keys & encryption -------------------------------------------------------
+create_kms_key = true
+# private_key_path = "C:/Users/you/.ssh"   # set if this repo lives on OneDrive/GDrive
+
+# --- Ansible -----------------------------------------------------------------
+control_repo_url    = "https://github.com/198sahilaws/ZMS-AWS-Ansible-2.git"
+control_repo_branch = "main"
+reconverge_minutes  = 15
+
+populate_ansible_secret = true
+
+# One MySQL root password for every ring's db host. The rings are separated by
+# network, not by credential — do not read this as a per-ring secret. Prefer
+# TF_VAR_mysql_root_password over writing it here.
+mysql_root_password = ""
+samba_password      = ""

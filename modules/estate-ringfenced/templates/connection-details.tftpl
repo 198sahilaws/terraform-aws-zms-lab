@@ -1,0 +1,88 @@
+===============================================================================
+ MULTI-ENVIRONMENT RING-FENCED ESTATE
+ region: ${region}    estate (Environment tag / ANSIBLE_ESTATE): ${estate_tag}
+ VPC: ${vpc_cidr}     private DNS zone: ${zone_name}
+===============================================================================
+
+HOW THIS ESTATE IS SEPARATED
+  Routing inside the VPC is flat: every ring can route to every other ring.
+  What stops them talking is the per-ring security group, which trusts only
+  that ring's own supernet plus the shared admin ranges below. If you want to
+  prove the fence, do it from inside a host — the route will exist and the
+  connection will still hang.
+
+  Shared admin ranges (trusted by EVERY ring):
+%{ for c in shared_cidrs ~}
+    ${c}
+%{ endfor ~}
+
+  Each host carries two tags that matter:
+    Role=<tier>     ->  Ansible group role_<tier>
+    AppEnv=<ring>   ->  Ansible group appenv_<ring>   (needs the keyed_groups
+                        entry in inventory/aws_ec2.yml; without it every play
+                        hits all rings at once)
+
+-------------------------------------------------------------------------------
+ SHARED ADMIN PLANE
+-------------------------------------------------------------------------------
+%{ for h in admin_hosts ~}
+
+  ${h.name}
+    role        ${h.role}
+    instance    ${h.instance_id}
+    subnet      ${h.subnet_id}
+    private ip  ${h.private_ip}
+%{ if h.public_ip != "" && h.public_ip != null ~}
+    public ip   ${h.public_ip}
+%{ endif ~}
+    login       ${h.username}
+%{ endfor ~}
+
+%{ for r in rings ~}
+-------------------------------------------------------------------------------
+ RING: ${upper(r.name)}      supernet ${r.cidr}
+-------------------------------------------------------------------------------
+  This ring accepts inbound ONLY from ${r.cidr} and the shared ranges above.
+%{ for h in r.hosts ~}
+
+  ${h.name}
+    tier        ${h.tier}   (Role=${h.role}, AppEnv=${r.name})
+    instance    ${h.instance_id}
+    subnet      ${h.subnet_id}  (${h.az})
+    private ip  ${h.private_ip}
+    dns         ${r.name}-${h.tier}.${zone_name}
+    login       ${h.username}
+%{ endfor ~}
+
+%{ endfor ~}
+-------------------------------------------------------------------------------
+ GETTING IN
+-------------------------------------------------------------------------------
+  SSH key: ${ssh_key_path}
+%{ if linux_bastion_ip != "" && linux_bastion_ip != null ~}
+
+  Via the bastion (it sits in a shared range, so it reaches every ring):
+    ssh -i "${ssh_key_path}" -J ubuntu@${linux_bastion_ip} ubuntu@<private-ip>
+
+  Or hop first:
+    ssh -i "${ssh_key_path}" ubuntu@${linux_bastion_ip}
+%{ else ~}
+
+  No bastion was created. Use SSM Session Manager:
+%{ endif ~}
+
+  Session Manager works from anywhere and ignores the fence entirely — it is
+  the break-glass path into a ring you have just cut off:
+    aws ssm start-session --region ${region} --target <instance-id>
+
+-------------------------------------------------------------------------------
+ PROVING THE FENCE
+-------------------------------------------------------------------------------
+  From any ring's client or web host, these should behave differently:
+
+    curl -m 5 http://<same-ring middleware ip>:8091/health     -> answers
+    curl -m 5 http://<other-ring middleware ip>:8091/health     -> times out
+
+  A TIMEOUT is the correct failure. "Connection refused" would mean the packet
+  arrived and nothing was listening, which means the fence did NOT hold — check
+  that the ring's security group trusts only its own supernet.

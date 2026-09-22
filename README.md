@@ -55,19 +55,23 @@ lab you want and run Terraform from that directory — see
 ## Deployments
 
 Terraform is **not** run from the repository root. The estate is composed once in
-`modules/estate/` and consumed by three root modules under `deployments/`, each
-with its own state file, its own `terraform.tfvars`, and its own generated
-`.pem`. Run `terraform` from the deployment directory you want.
+`modules/estate/` and consumed by root modules under `deployments/`, each with
+its own state file, its own `terraform.tfvars`, and its own generated `.pem`. Run
+`terraform` from the deployment directory you want.
 
 | Deployment | Machines | Bastion | Use it when |
 |---|---|---|---|
 | [`deployments/adds`](deployments/adds) | 1 forest-root DC + 1 additional writable DC + 1 RODC + 1 domain-joined client | Windows (RDP) | You want an Active Directory forest to test against |
 | [`deployments/web-app`](deployments/web-app) | 1 Ubuntu web + 1 Ubuntu middleware + 1 Ubuntu DB + 1 Ubuntu client | Ubuntu (SSH) | You want a genuine three-tier Linux stack (web → middleware → db) |
+| [`deployments/multi-environment-ring-fencing`](deployments/multi-environment-ring-fencing) | That same four-host stack replicated into 2–3 isolated rings (prod/uat/dev), plus one shared bastion and control node — 14 instances at three rings | Ubuntu (SSH), shared | You want to see environment isolation, and to prove it holds |
 | [`deployments/custom`](deployments/custom) | Whatever you configure | Either, both, or neither | You want full control — this is the pre-split behaviour |
 
 Every deployment also builds the shared infrastructure: VPC with four subnet
 tiers, NAT, Route 53 private zone, KMS key, IAM, the consolidated Secrets Manager
-secret, and the **Ansible control node**.
+secret, and the **Ansible control node**. `multi-environment-ring-fencing` is the
+one exception to the subnet layout: it composes `modules/estate-ringfenced` and
+`modules/network-ringfence`, which carve the VPC into a shared admin `/20` plus
+one `/20` per ring instead of four tier-per-AZ subnets.
 
 ```bash
 cd deployments/web-app
@@ -78,7 +82,8 @@ terraform init && terraform apply
 
 ### Fixed vs. exposed
 
-`adds` and `web-app` **hardcode the estate's shape** — the machine list, the role
+`adds`, `web-app` and `multi-environment-ring-fencing` **hardcode the estate's
+shape** — the machine list, the role
 of each machine, which bastion exists — and expose only what legitimately varies
 per operator: region, CIDRs, AZs, admin CIDRs, instance sizes, credentials, and
 the Ansible repo settings. That is the point of them: the shape is the
@@ -188,6 +193,8 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
 ├── deployments/                # ROOT MODULES — run terraform from one of these
 │   ├── adds/                   #   AD forest: dc + adc + rodc + client, Windows bastion
 │   ├── web-app/                #   Ubuntu web + middleware + db + client, Ubuntu bastion
+│   ├── multi-environment-ring-fencing/
+│   │                           #   that stack x 2-3 isolated rings + shared admin plane
 │   └── custom/                 #   every knob exposed (the pre-split root)
 │       ├── main.tf             #   naming + estate call
 │       ├── variables.tf        #   mirrors modules/estate/variables.tf + naming inputs
@@ -203,8 +210,10 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
     │   ├── variables.tf        #   the 73 estate inputs
     │   ├── outputs.tf          #   51 outputs
     │   └── templates/          #   connection-details.tftpl
+    ├── estate-ringfenced/      # sibling of estate/: one compute-ubuntu per environment ring
     ├── naming/                 # standardised names + merged tags (locals only, no resources)
     ├── network/                # VPC, IGW, NAT GWs, 4 subnet tiers, route tables, VPC endpoints
+    ├── network-ringfence/      # sibling of network/: shared /20 + one /20 per ring, /24 per tier
     ├── dns/                    # Route 53 private hosted zone + dynamic A records
     ├── keypair/                # TLS key pair + aws_key_pair + local .pem (+ optional SSM)
     ├── deployment/             # instance IAM role/profile (SSM core + optional S3 read)
@@ -983,12 +992,17 @@ picks the isolation up only when it is rebuilt** — cloud-init runs at first bo
 
 ### 2. Non-overlapping CIDRs, and the cost
 
-The defaults are `10.190.0.0/16` (custom), `10.191.0.0/16` (web-app) and
-`10.192.0.0/16` (adds). They only strictly need to differ if you intend to peer
-them, but keeping them distinct costs nothing and avoids a surprise later.
+The defaults are `10.0.0.0/16` (custom), `10.90.0.0/16`
+(multi-environment-ring-fencing), `10.191.0.0/16` (web-app) and `10.192.0.0/16`
+(adds). They only strictly need to differ if you intend to peer them, but keeping
+them distinct costs nothing and avoids a surprise later.
 
-Each deployment is a *complete* estate, so running all three means three VPCs,
-three control nodes, three KMS keys and three sets of NAT gateways. The two fixed
+Each deployment is a *complete* estate, so running all four means four VPCs,
+four control nodes, four KMS keys and four sets of NAT gateways. The three fixed
 deployments default to `single_nat_gateway = true` for that reason; `custom`
 keeps the HA default of one NAT per AZ. NAT gateways dominate the standing cost
 of an idle lab — destroy what you are not using.
+
+`multi-environment-ring-fencing` is the expensive one by instance count: 14
+hosts at three rings against 6 for `web-app`. Drop to two rings, or set
+`instance_type` per ring, if it is only going to sit idle.
