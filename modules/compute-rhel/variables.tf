@@ -72,7 +72,7 @@ variable "root_volume_size" {
 # extra enable flags.
 
 variable "rhel8_server_roles" {
-  description = "One entry per RHEL 8 server. Empty = do not deploy RHEL 8; otherwise 1-10 entries. Allowed roles: db, web, fileshare, client."
+  description = "One entry per RHEL 8 server. Empty = do not deploy RHEL 8; otherwise 1-10 entries. Allowed roles: db, web, middleware, fileshare, client."
   type        = list(string)
   default     = []
 
@@ -81,13 +81,13 @@ variable "rhel8_server_roles" {
     error_message = "rhel8_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
-    condition     = alltrue([for r in var.rhel8_server_roles : contains(["db", "web", "fileshare", "client"], r)])
-    error_message = "Allowed RHEL roles are: db, web, fileshare, client."
+    condition     = alltrue([for r in var.rhel8_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
+    error_message = "Allowed RHEL roles are: db, web, middleware, fileshare, client."
   }
 }
 
 variable "rhel9_server_roles" {
-  description = "One entry per RHEL 9 server. Empty = do not deploy RHEL 9; otherwise 1-10 entries. Allowed roles: db, web, fileshare, client."
+  description = "One entry per RHEL 9 server. Empty = do not deploy RHEL 9; otherwise 1-10 entries. Allowed roles: db, web, middleware, fileshare, client."
   type        = list(string)
   default     = []
 
@@ -96,13 +96,13 @@ variable "rhel9_server_roles" {
     error_message = "rhel9_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
-    condition     = alltrue([for r in var.rhel9_server_roles : contains(["db", "web", "fileshare", "client"], r)])
-    error_message = "Allowed RHEL roles are: db, web, fileshare, client."
+    condition     = alltrue([for r in var.rhel9_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
+    error_message = "Allowed RHEL roles are: db, web, middleware, fileshare, client."
   }
 }
 
 variable "rhel10_server_roles" {
-  description = "One entry per RHEL 10 server. Empty = do not deploy RHEL 10; otherwise 1-10 entries. Allowed roles: db, web, fileshare, client."
+  description = "One entry per RHEL 10 server. Empty = do not deploy RHEL 10; otherwise 1-10 entries. Allowed roles: db, web, middleware, fileshare, client."
   type        = list(string)
   default     = []
 
@@ -111,8 +111,8 @@ variable "rhel10_server_roles" {
     error_message = "rhel10_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
-    condition     = alltrue([for r in var.rhel10_server_roles : contains(["db", "web", "fileshare", "client"], r)])
-    error_message = "Allowed RHEL roles are: db, web, fileshare, client."
+    condition     = alltrue([for r in var.rhel10_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
+    error_message = "Allowed RHEL roles are: db, web, middleware, fileshare, client."
   }
 }
 

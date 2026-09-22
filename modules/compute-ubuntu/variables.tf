@@ -60,7 +60,7 @@ variable "root_volume_size" {
 }
 
 variable "ubuntu_server_roles" {
-  description = "One entry per Ubuntu server (list length = count, 1-10). Lowercase role becomes the Role tag and the role_<value> Ansible group. Allowed: db, web, fileshare, client."
+  description = "One entry per Ubuntu server (list length = count, 1-10). Lowercase role becomes the Role tag and the role_<value> Ansible group. Allowed: db, web, middleware, fileshare, client."
   type        = list(string)
   default     = ["db", "web"]
 
@@ -69,8 +69,8 @@ variable "ubuntu_server_roles" {
     error_message = "ubuntu_server_roles must contain at most 10 entries."
   }
   validation {
-    condition     = alltrue([for r in var.ubuntu_server_roles : contains(["db", "web", "fileshare", "client"], r)])
-    error_message = "Allowed Linux roles are: db, web, fileshare, client."
+    condition     = alltrue([for r in var.ubuntu_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
+    error_message = "Allowed Linux roles are: db, web, middleware, fileshare, client."
   }
 }
 

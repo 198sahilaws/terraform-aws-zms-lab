@@ -1,8 +1,12 @@
 ###############################################################################
 # web-application-deployment — copy to terraform.tfvars and edit.
 #
-#   1 Ubuntu web server + 1 Ubuntu DB server + 1 Ubuntu client
+#   1 Ubuntu web + 1 Ubuntu middleware + 1 Ubuntu DB + 1 Ubuntu client
 #   1 Ubuntu bastion (SSH)  +  1 Ansible control node
+#
+#   The service desk runs across three of those four:
+#     web :8090  ->  middleware :8091  ->  db :3306
+#   The client host is a load generator, not a tier.
 #
 # The machine list is FIXED by this deployment. To change it, use ../custom.
 #

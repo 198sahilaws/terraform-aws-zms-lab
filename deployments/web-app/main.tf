@@ -4,11 +4,21 @@
 #
 # A fixed three-tier Ubuntu estate:
 #
-#   ubuntu-1  Role=web       Apache      (playbooks/ubuntu-apache2.yml)
-#   ubuntu-2  Role=db        Oracle MySQL(playbooks/ubuntu-mysql.yml)
-#   ubuntu-3  Role=client    client tools(playbooks/linux-client.yml)
-#   bastion                  Ubuntu, SSH from bastion_allowed_cidrs
-#   ansible-control          private, management subnet
+#   ubuntu-1  Role=web         Apache       (playbooks/ubuntu-apache2.yml)
+#                              Service Desk frontend + reverse proxy, :8090
+#                              (playbooks/servicedesk-web.yml)
+#   ubuntu-2  Role=db          Oracle MySQL (playbooks/ubuntu-mysql.yml)
+#                              Service Desk schema  (playbooks/servicedesk-db.yml)
+#   ubuntu-3  Role=client      client tools (playbooks/linux-client.yml)
+#                              sd-traffic timer (playbooks/servicedesk-client.yml)
+#   ubuntu-4  Role=middleware  Service Desk business logic, :8091
+#                              (playbooks/servicedesk-middleware.yml)
+#   bastion                    Ubuntu, SSH from bastion_allowed_cidrs
+#   ansible-control            private, management subnet
+#
+# The three tiers are web / middleware / db. The client host is a load
+# generator, not a tier. Only the middleware host holds DB credentials; the
+# web host talks to it over HTTP and has no route to MySQL of its own.
 #
 # WHAT IS FIXED HERE AND WHY
 #   * ubuntu_server_roles is hardcoded. That list IS the machine count and the
@@ -44,7 +54,14 @@ module "estate" {
   # FIXED — this deployment's identity. Do not parameterise these.
   # ---------------------------------------------------------------------------
   enable_ubuntu_compute = true
-  ubuntu_server_roles   = ["web", "db", "client"]
+
+  # APPEND-ONLY. The for_each key in modules/compute-ubuntu is the list INDEX
+  # (tostring(idx + 1)) and the subnet is subnet_ids[idx % az_count], so
+  # inserting or reordering an entry changes both the instance name and the
+  # subnet of every host after it - which forces EC2 replacement of hosts you
+  # did not intend to touch. "middleware" is therefore 4th, not 3rd, even
+  # though it sits between web and db logically.
+  ubuntu_server_roles = ["web", "db", "client", "middleware"]
 
   enable_amazon_linux_compute = false
   enable_sles_compute         = false

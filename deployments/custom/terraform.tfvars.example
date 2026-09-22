@@ -112,7 +112,7 @@ enable_windows_bastion = false # Windows Server jump host, RDP
 #    * 1-10 entries per list. Optional distros may also be EMPTY (not deployed).
 #
 #  ALLOWED ROLES
-#    Linux (all distros) : db, web, fileshare, client
+#    Linux (all distros) : db, web, middleware, fileshare, client
 #    Windows             : dc, rodc, fileshare, web, client
 #                          The FIRST entry MUST be "dc" (see below).
 #                          "dc" and "rodc" also get Domain_Controller=Enabled

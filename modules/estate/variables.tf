@@ -206,7 +206,7 @@ variable "ubuntu_instance_type" {
 }
 
 variable "amazon_linux_server_roles" {
-  description = "One entry per Amazon Linux server (list length = count, 1-10). Lowercase canonical role becomes the Role tag and the role_<value> Ansible group. Allowed Linux roles: db, web, fileshare, client. e.g. [\"db\", \"web\"]."
+  description = "One entry per Amazon Linux server (list length = count, 1-10). Lowercase canonical role becomes the Role tag and the role_<value> Ansible group. Allowed Linux roles: db, web, middleware, fileshare, client. e.g. [\"db\", \"web\"]."
   type        = list(string)
   default     = ["db", "web"]
 
@@ -215,13 +215,13 @@ variable "amazon_linux_server_roles" {
     error_message = "amazon_linux_server_roles must contain at most 10 entries (empty is allowed only when the matching enable_*_compute toggle is false)."
   }
   validation {
-    condition     = alltrue([for r in var.amazon_linux_server_roles : contains(["db", "web", "fileshare", "client"], r)])
-    error_message = "Allowed Linux roles are: db, web, fileshare, client."
+    condition     = alltrue([for r in var.amazon_linux_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
+    error_message = "Allowed Linux roles are: db, web, middleware, fileshare, client."
   }
 }
 
 variable "ubuntu_server_roles" {
-  description = "One entry per Ubuntu server (list length = count, 1-10). Lowercase canonical role -> Role tag / role_<value> group. Allowed Linux roles: db, web, fileshare, client. e.g. [\"db\", \"web\"]."
+  description = "One entry per Ubuntu server (list length = count, 1-10). Lowercase canonical role -> Role tag / role_<value> group. Allowed Linux roles: db, web, middleware, fileshare, client. e.g. [\"db\", \"web\"]."
   type        = list(string)
   default     = ["db", "web"]
 
@@ -230,8 +230,8 @@ variable "ubuntu_server_roles" {
     error_message = "ubuntu_server_roles must contain at most 10 entries (empty is allowed only when the matching enable_*_compute toggle is false)."
   }
   validation {
-    condition     = alltrue([for r in var.ubuntu_server_roles : contains(["db", "web", "fileshare", "client"], r)])
-    error_message = "Allowed Linux roles are: db, web, fileshare, client."
+    condition     = alltrue([for r in var.ubuntu_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
+    error_message = "Allowed Linux roles are: db, web, middleware, fileshare, client."
   }
 }
 
@@ -264,7 +264,7 @@ variable "enable_sles_compute" {
 }
 
 variable "sles15_server_roles" {
-  description = "One entry per SLES 15 SP7 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, fileshare, client."
+  description = "One entry per SLES 15 SP7 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, middleware, fileshare, client."
   type        = list(string)
   default     = ["db", "web"]
 
@@ -273,13 +273,13 @@ variable "sles15_server_roles" {
     error_message = "sles15_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
-    condition     = alltrue([for r in var.sles15_server_roles : contains(["db", "web", "fileshare", "client"], r)])
-    error_message = "Allowed SLES roles are: db, web, fileshare, client."
+    condition     = alltrue([for r in var.sles15_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
+    error_message = "Allowed SLES roles are: db, web, middleware, fileshare, client."
   }
 }
 
 variable "sles16_server_roles" {
-  description = "One entry per SLES 16 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, fileshare, client."
+  description = "One entry per SLES 16 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, middleware, fileshare, client."
   type        = list(string)
   default     = []
 
@@ -288,8 +288,8 @@ variable "sles16_server_roles" {
     error_message = "sles16_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
-    condition     = alltrue([for r in var.sles16_server_roles : contains(["db", "web", "fileshare", "client"], r)])
-    error_message = "Allowed SLES roles are: db, web, fileshare, client."
+    condition     = alltrue([for r in var.sles16_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
+    error_message = "Allowed SLES roles are: db, web, middleware, fileshare, client."
   }
 }
 
@@ -346,7 +346,7 @@ variable "enable_rhel_compute" {
 }
 
 variable "rhel8_server_roles" {
-  description = "One entry per RHEL 8 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, fileshare, client."
+  description = "One entry per RHEL 8 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, middleware, fileshare, client."
   type        = list(string)
   default     = []
 
@@ -355,13 +355,13 @@ variable "rhel8_server_roles" {
     error_message = "rhel8_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
-    condition     = alltrue([for r in var.rhel8_server_roles : contains(["db", "web", "fileshare", "client"], r)])
-    error_message = "Allowed RHEL roles are: db, web, fileshare, client."
+    condition     = alltrue([for r in var.rhel8_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
+    error_message = "Allowed RHEL roles are: db, web, middleware, fileshare, client."
   }
 }
 
 variable "rhel9_server_roles" {
-  description = "One entry per RHEL 9 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, fileshare, client."
+  description = "One entry per RHEL 9 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, middleware, fileshare, client."
   type        = list(string)
   default     = ["db", "web"]
 
@@ -370,13 +370,13 @@ variable "rhel9_server_roles" {
     error_message = "rhel9_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
-    condition     = alltrue([for r in var.rhel9_server_roles : contains(["db", "web", "fileshare", "client"], r)])
-    error_message = "Allowed RHEL roles are: db, web, fileshare, client."
+    condition     = alltrue([for r in var.rhel9_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
+    error_message = "Allowed RHEL roles are: db, web, middleware, fileshare, client."
   }
 }
 
 variable "rhel10_server_roles" {
-  description = "One entry per RHEL 10 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, fileshare, client."
+  description = "One entry per RHEL 10 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, middleware, fileshare, client."
   type        = list(string)
   default     = []
 
@@ -385,8 +385,8 @@ variable "rhel10_server_roles" {
     error_message = "rhel10_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
-    condition     = alltrue([for r in var.rhel10_server_roles : contains(["db", "web", "fileshare", "client"], r)])
-    error_message = "Allowed RHEL roles are: db, web, fileshare, client."
+    condition     = alltrue([for r in var.rhel10_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
+    error_message = "Allowed RHEL roles are: db, web, middleware, fileshare, client."
   }
 }
 

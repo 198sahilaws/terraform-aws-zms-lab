@@ -67,7 +67,7 @@ variable "root_volume_size" {
 # extra enable flags.
 
 variable "sles15_server_roles" {
-  description = "One entry per SLES 15 server. Empty = do not deploy SLES 15; otherwise 1-10 entries. Allowed roles: db, web, fileshare, client."
+  description = "One entry per SLES 15 server. Empty = do not deploy SLES 15; otherwise 1-10 entries. Allowed roles: db, web, middleware, fileshare, client."
   type        = list(string)
   default     = []
 
@@ -76,13 +76,13 @@ variable "sles15_server_roles" {
     error_message = "sles15_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
-    condition     = alltrue([for r in var.sles15_server_roles : contains(["db", "web", "fileshare", "client"], r)])
-    error_message = "Allowed SLES roles are: db, web, fileshare, client."
+    condition     = alltrue([for r in var.sles15_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
+    error_message = "Allowed SLES roles are: db, web, middleware, fileshare, client."
   }
 }
 
 variable "sles16_server_roles" {
-  description = "One entry per SLES 16 server. Empty = do not deploy SLES 16; otherwise 1-10 entries. Allowed roles: db, web, fileshare, client."
+  description = "One entry per SLES 16 server. Empty = do not deploy SLES 16; otherwise 1-10 entries. Allowed roles: db, web, middleware, fileshare, client."
   type        = list(string)
   default     = []
 
@@ -91,8 +91,8 @@ variable "sles16_server_roles" {
     error_message = "sles16_server_roles must contain at most 10 entries (empty = not deployed)."
   }
   validation {
-    condition     = alltrue([for r in var.sles16_server_roles : contains(["db", "web", "fileshare", "client"], r)])
-    error_message = "Allowed SLES roles are: db, web, fileshare, client."
+    condition     = alltrue([for r in var.sles16_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
+    error_message = "Allowed SLES roles are: db, web, middleware, fileshare, client."
   }
 }
 

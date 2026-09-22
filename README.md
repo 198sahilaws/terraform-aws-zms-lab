@@ -62,7 +62,7 @@ with its own state file, its own `terraform.tfvars`, and its own generated
 | Deployment | Machines | Bastion | Use it when |
 |---|---|---|---|
 | [`deployments/adds`](deployments/adds) | 1 forest-root DC + 1 additional writable DC + 1 RODC + 1 domain-joined client | Windows (RDP) | You want an Active Directory forest to test against |
-| [`deployments/web-app`](deployments/web-app) | 1 Ubuntu web + 1 Ubuntu DB + 1 Ubuntu client | Ubuntu (SSH) | You want a plain three-tier Linux stack |
+| [`deployments/web-app`](deployments/web-app) | 1 Ubuntu web + 1 Ubuntu middleware + 1 Ubuntu DB + 1 Ubuntu client | Ubuntu (SSH) | You want a genuine three-tier Linux stack (web → middleware → db) |
 | [`deployments/custom`](deployments/custom) | Whatever you configure | Either, both, or neither | You want full control — this is the pre-split behaviour |
 
 Every deployment also builds the shared infrastructure: VPC with four subnet
@@ -187,7 +187,7 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
 .
 ├── deployments/                # ROOT MODULES — run terraform from one of these
 │   ├── adds/                   #   AD forest: dc + adc + rodc + client, Windows bastion
-│   ├── web-app/                #   Ubuntu web + db + client, Ubuntu bastion
+│   ├── web-app/                #   Ubuntu web + middleware + db + client, Ubuntu bastion
 │   └── custom/                 #   every knob exposed (the pre-split root)
 │       ├── main.tf             #   naming + estate call
 │       ├── variables.tf        #   mirrors modules/estate/variables.tf + naming inputs
@@ -476,12 +476,30 @@ that server's **role**:
 |---|---|---|---|
 | `amazon_linux_server_roles` | Amazon Linux 2023 | `amazon_linux_ami_ssm_parameter` | `["db", "web"]` |
 | `ubuntu_server_roles` | Ubuntu 24.04 | `ubuntu_ami_ssm_parameter` | `["db", "web"]` |
-| `windows_server_roles` | Windows Server 2022 | `windows_ami_ssm_parameter` | `["dc", "web"]` |
+| `windows_server_roles` | Windows Server 2022 | `windows_ami_ssm_parameter` | `[]` — no Windows hosts unless you ask for them |
 
-Roles are **lowercase canonical values** — `dc`, `web`, `db`, `fileshare`, `client` —
-chosen so each becomes the `Role` tag and therefore the **`role_<value>`** Ansible
-inventory group (e.g. `Role=web` → group `role_web`), which is exactly what the control
-repo's playbooks target (`role_dc`, `role_web`, `role_db`, `role_fileshare`).
+Roles are **lowercase canonical values**. Linux accepts `db`, `web`, `middleware`,
+`fileshare` and `client`; Windows accepts `dc`, `adc`, `rodc`, `web`, `fileshare`
+and `client`. Each becomes the `Role` tag and therefore the **`role_<value>`**
+Ansible inventory group (e.g. `Role=web` → group `role_web`), which is exactly
+what the control repo's playbooks target (`role_dc`, `role_web`, `role_db`,
+`role_middleware`, `role_fileshare`).
+
+The group name is derived from the tag **verbatim**, so the casing is
+load-bearing: `Role=Middleware` yields `role_Middleware`, which matches no
+playbook and fails with a bare "no hosts matched".
+
+Adding a role value means editing the allow-list in **six** places, not one:
+`modules/estate/variables.tf`, `deployments/custom/variables.tf` (a hand-
+maintained mirror), and each of the four `modules/compute-<distro>/variables.tf`.
+The child-module validation is the real gate — miss it and `terraform plan`
+fails with a message that points at the module, not at your tfvars.
+
+**The lists are append-only in practice.** `for_each` is keyed on the list index
+and the subnet is `subnet_ids[idx % az_count]`, so inserting or reordering an
+entry changes the name *and* the AZ of every server after it — which replaces
+instances you did not intend to touch. In `deployments/web-app`, `middleware` is
+therefore the 4th entry even though it sits between web and db logically.
 
 Each OS list is distributed across the chosen availability zones using **round robin**
 by list order: server *i* lands in AZ `i % number_of_azs`. For example,
@@ -736,7 +754,7 @@ requires. On Linux/macOS the equivalent is `chmod 600 <key_name>.pem`.
 | `bastion_instance_type` | string | `t3.micro` | Bastion size. |
 | `bastion_allowed_cidrs` | list(string) | — (**required**) | SSH source CIDRs (≥1); `0.0.0.0/0` allowed but discouraged. |
 | `amazon_linux_server_roles` | list(string) | `["db","web"]` | One entry per Amazon Linux server (**≥2**); lowercase role → `Role` tag → `role_<value>` group. |
-| `ubuntu_server_roles` | list(string) | `["db","web"]` | One entry per Ubuntu server (**≥2**); lowercase role → `Role` tag / group. |
+| `ubuntu_server_roles` | list(string) | `["db","web"]` | One entry per Ubuntu server (**≥2**); lowercase role → `Role` tag / group. Allowed: `db`, `web`, `middleware`, `fileshare`, `client`. **Append only** — the index is the `for_each` key and the AZ selector. |
 | `windows_server_roles` | list(string) | `["dc","web"]` | One entry per Windows server; first entry must be `dc`. Allowed: `dc`, `adc` (additional writable DC), `rodc`, `fileshare`, `web`, `client`. `dc`/`adc`/`rodc` also get `Domain_Controller=Enabled`. |
 | `linux_instance_type` | string | `t3.medium` | Size for all Linux servers. |
 | `windows_instance_type` | string | `t3.large` | Size for all Windows servers. |
