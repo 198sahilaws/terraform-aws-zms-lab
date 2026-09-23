@@ -288,6 +288,11 @@ populate_ansible_secret = true
 # domain_join_password = "..."                     # windows-domain-join / windows-rodc
 # mysql_root_password  = "..."                     # all *-mysql / *-mariadb playbooks
 # samba_password       = "..."                     # linux-fileshare (Samba account)
+#
+# servicedesk_db_password = "..."                  # servicedesk-db / servicedesk-middleware
+#     The Service Desk app account ('sdapp'), deliberately NOT the root password
+#     above. Leave it unset and servicedesk-db.yml falls back to root, which
+#     hands the middleware tier full control of the instance.
 
 
 ###############################################################################

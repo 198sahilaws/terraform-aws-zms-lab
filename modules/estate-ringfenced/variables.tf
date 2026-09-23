@@ -259,6 +259,13 @@ variable "mysql_root_password" {
   default     = ""
 }
 
+variable "servicedesk_db_password" {
+  description = "Password for the Service Desk 'sdapp' MySQL account (consolidated secret key 'servicedesk_db_password'). One value across all rings, like mysql_root_password — the rings are separated by network, not by credential. Empty means the playbooks fall back to the root password and say so."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 variable "samba_password" {
   description = "Samba/SMB share account password (consolidated secret key 'samba_password'). Unused unless a fileshare tier is added."
   type        = string

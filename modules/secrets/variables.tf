@@ -64,6 +64,13 @@ variable "mysql_root_password" {
   sensitive   = true
 }
 
+variable "servicedesk_db_password" {
+  description = "Password for the Service Desk application's MySQL account ('sdapp'), stored under servicedesk_db_password. Deliberately separate from mysql_root_password: the three-tier split exists so that compromising the middleware yields one schema, not the whole instance. Leave empty and playbooks/servicedesk-db.yml falls back to the root password with a warning."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
 variable "samba_password" {
   description = "Samba/SMB share account password (linux-fileshare playbook) stored under samba_password."
   type        = string

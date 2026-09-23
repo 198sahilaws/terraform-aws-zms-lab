@@ -626,6 +626,13 @@ variable "mysql_root_password" {
   default     = ""
 }
 
+variable "servicedesk_db_password" {
+  description = "Password for the Service Desk 'sdapp' MySQL account (consolidated secret key 'servicedesk_db_password'). Only relevant if this estate has both a 'db' and a 'middleware' Ubuntu role. Empty means the playbooks fall back to mysql_root_password and warn."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 variable "samba_password" {
   description = "Samba/SMB share account password used by the linux-fileshare playbook (consolidated secret key 'samba_password')."
   type        = string

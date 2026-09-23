@@ -98,3 +98,4 @@ AZURE-PORT-BRIEF.md
 
 # Scratch area for files that could not be deleted from this working copy.
 _to_delete/
+*.tar

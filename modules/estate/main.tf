@@ -106,18 +106,19 @@ module "secrets" {
   source = "../secrets"
   count  = var.enable_ansible_control ? 1 : 0
 
-  name_prefix          = var.base_name
-  suffix               = local.stack_suffix
-  tags                 = var.tags
-  ssh_private_key      = module.keypair.private_key_pem
-  winrm_username       = var.windows_admin_username
-  winrm_password       = var.windows_admin_password
-  dsrm_password        = var.dsrm_password
-  domain_join_username = var.domain_join_username
-  domain_join_password = var.domain_join_password
-  mysql_root_password  = var.mysql_root_password
-  samba_password       = var.samba_password
-  set_secret           = var.populate_ansible_secret
+  name_prefix             = var.base_name
+  suffix                  = local.stack_suffix
+  tags                    = var.tags
+  ssh_private_key         = module.keypair.private_key_pem
+  winrm_username          = var.windows_admin_username
+  winrm_password          = var.windows_admin_password
+  dsrm_password           = var.dsrm_password
+  domain_join_username    = var.domain_join_username
+  domain_join_password    = var.domain_join_password
+  mysql_root_password     = var.mysql_root_password
+  servicedesk_db_password = var.servicedesk_db_password
+  samba_password          = var.samba_password
+  set_secret              = var.populate_ansible_secret
 }
 
 #############################
