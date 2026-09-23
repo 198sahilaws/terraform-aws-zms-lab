@@ -115,6 +115,7 @@ module "estate" {
   reconverge_minutes      = var.reconverge_minutes
   populate_ansible_secret = var.populate_ansible_secret
 
-  mysql_root_password = var.mysql_root_password
-  samba_password      = var.samba_password
+  mysql_root_password     = var.mysql_root_password
+  servicedesk_db_password = var.servicedesk_db_password
+  samba_password          = var.samba_password
 }

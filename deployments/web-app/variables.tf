@@ -187,6 +187,13 @@ variable "mysql_root_password" {
   default     = ""
 }
 
+variable "servicedesk_db_password" {
+  description = "Password for the Service Desk 'sdapp' MySQL account (consolidated secret key 'servicedesk_db_password'). Set this: leaving it empty makes playbooks/servicedesk-db.yml reuse mysql_root_password, so the middleware tier holds root credentials and the three-tier credential split stops meaning anything."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 variable "samba_password" {
   description = "Samba/SMB share account password used by playbooks/linux-fileshare.yml (consolidated secret key 'samba_password'). Unused unless you add a fileshare role."
   type        = string
