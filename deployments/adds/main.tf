@@ -4,19 +4,37 @@
 #
 # A fixed Active Directory estate:
 #
-#   windows-1  Role=dc      forest root DC for alcor.co.in  (windows-adds.yml)
-#   windows-2  Role=adc     additional WRITABLE DC          (windows-adc.yml)
-#   windows-3  Role=rodc    read-only DC                    (windows-rodc.yml)
-#   windows-4  Role=client  domain-joined member            (windows-domain-join.yml,
-#                                                            windows-client.yml)
-#   winbastion              Windows Server, RDP from bastion_allowed_cidrs
-#   ansible-control         Ubuntu, private, management subnet
+#   windows-1  Role=dc         forest root DC for alcor.co.in  (windows-adds.yml)
+#   windows-2  Role=adc        additional WRITABLE DC          (windows-adc.yml)
+#   windows-3  Role=rodc       read-only DC                    (windows-rodc.yml)
+#   windows-4  Role=client     domain-joined member            (windows-domain-join.yml,
+#                                                               windows-client.yml)
+#   windows-5  Role=fileshare  domain-joined SMB file server   (windows-domain-join.yml,
+#                                                               windows-share.yml)
+#   winbastion                 Windows Server, RDP from bastion_allowed_cidrs
+#   ansible-control            Ubuntu, private, management subnet
 #
 # WHAT IS FIXED HERE AND WHY
 #   * windows_server_roles is hardcoded and ORDER MATTERS. "dc" must be first:
 #     windows-adds.yml builds the forest on role_dc, and every later Windows play
 #     — the additional DC, the RODC, the domain join — assumes that domain
 #     already exists. The estate module enforces the first-entry rule.
+#   * The list is APPEND-ONLY. modules/compute-windows keys its for_each on
+#     tostring(idx + 1), so an entry's position IS its instance identity:
+#     inserting or reordering renames every host after the change point and
+#     Terraform destroys and recreates them. "fileshare" is therefore last, not
+#     next to the other member server. Add future roles at the end too.
+#   * The file server exists so playbooks/windows-share.yml has a host. It is a
+#     plain domain member (no Domain_Controller tag), so windows-domain-join.yml
+#     joins it first and windows-share.yml then publishes C:\Shares\data as the
+#     "data" share, read-only to "Authenticated Users". That principal only means
+#     anything once the host is in the forest, which is why the join must land
+#     first — converge.sh already runs them in that order. Override the share
+#     without touching Terraform:
+#       ansible-playbook playbooks/windows-share.yml -e share_name=software
+#     No security-group change was needed for SMB: the Windows SG admits all
+#     ports from the whole VPC (see modules/compute-windows), so 445 is already
+#     open to the estate.
 #   * "adc" is a SEPARATE role from "dc" on purpose. windows-adds.yml runs
 #     microsoft.ad.domain (create-forest) against EVERY host in role_dc, so two
 #     hosts tagged Role=dc would each try to build alcor.co.in independently.
@@ -52,7 +70,7 @@ module "estate" {
   # FIXED — this deployment's identity. Do not parameterise these.
   # ---------------------------------------------------------------------------
   enable_windows_compute = true
-  windows_server_roles   = ["dc", "adc", "rodc", "client"]
+  windows_server_roles   = ["dc", "adc", "rodc", "client", "fileshare"]
 
   enable_amazon_linux_compute = false
   enable_ubuntu_compute       = false

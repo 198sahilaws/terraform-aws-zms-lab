@@ -7,8 +7,24 @@
 # so an existing terraform.tfvars works here unchanged.
 #
 # Use this when you want full control. If you want a KNOWN-GOOD estate shape,
-# use ../adds (Active Directory) or ../web-app (Ubuntu LAMP-ish stack) instead —
-# those fix the topology and expose only the knobs that must vary per operator.
+# use one of the three fixed deployments instead — they pin the topology and
+# expose only the knobs that must vary per operator:
+#
+#   ../adds                            Active Directory: forest root DC, an
+#                                      additional writable DC, an RODC, a
+#                                      domain-joined client and an SMB file
+#                                      server, behind a Windows RDP bastion.
+#   ../web-app                         The three-tier Service Desk on Ubuntu:
+#                                      web :8090, middleware :8091, MySQL, and
+#                                      a client generating real HTTP traffic.
+#   ../multi-environment-ring-fencing  Two or three isolated copies of that same
+#                                      Service Desk — prod/uat/dev — sharing one
+#                                      VPC but fenced from each other by
+#                                      security group, with AppEnv-tagged hosts.
+#
+# This deployment can build any of those shapes and more; section 6b of
+# terraform.tfvars.example carries ready-made role lists for the two demo
+# applications, because the default shape here runs neither of them.
 
 module "naming" {
   source = "../../modules/naming"

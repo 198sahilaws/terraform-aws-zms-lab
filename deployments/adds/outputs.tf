@@ -18,13 +18,18 @@ output "windows_bastion_public_ip" {
 }
 
 output "windows_instance_ids" {
-  description = "Map of logical name (1=dc, 2=adc, 3=rodc, 4=client) => instance ID."
+  description = "Map of logical name (1=dc, 2=adc, 3=rodc, 4=client, 5=fileshare) => instance ID."
   value       = module.estate.windows_instance_ids
 }
 
 output "windows_private_ips" {
-  description = "Map of logical name (1=dc, 2=adc, 3=rodc, 4=client) => private IP. Instance 1 is the forest-root DC and is what domain-joined hosts use as their DNS server."
+  description = "Map of logical name (1=dc, 2=adc, 3=rodc, 4=client, 5=fileshare) => private IP. Instance 1 is the forest-root DC and is what domain-joined hosts use as their DNS server."
   value       = module.estate.windows_private_ips
+}
+
+output "windows_fileshare_unc" {
+  description = "UNC path of the SMB share published by playbooks/windows-share.yml on Windows instance 5, assuming that play's default share_name=data. Uses the IP rather than the hostname because the Route 53 private zone is not the AD DNS. Keyed on POSITION, not on the role value: it returns the fifth Windows server whatever its role, and null when there is no fifth entry in windows_server_roles."
+  value       = try("\\\\${module.estate.windows_private_ips["5"]}\\data", null)
 }
 
 output "all_host_private_ips" {

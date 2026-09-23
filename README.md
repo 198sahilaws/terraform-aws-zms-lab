@@ -61,7 +61,7 @@ its own state file, its own `terraform.tfvars`, and its own generated `.pem`. Ru
 
 | Deployment | Machines | Bastion | Use it when |
 |---|---|---|---|
-| [`deployments/adds`](deployments/adds) | 1 forest-root DC + 1 additional writable DC + 1 RODC + 1 domain-joined client | Windows (RDP) | You want an Active Directory forest to test against |
+| [`deployments/adds`](deployments/adds) | 1 forest-root DC + 1 additional writable DC + 1 RODC + 1 domain-joined client + 1 domain-joined SMB file server | Windows (RDP) | You want an Active Directory forest to test against |
 | [`deployments/web-app`](deployments/web-app) | 1 Ubuntu web + 1 Ubuntu middleware + 1 Ubuntu DB + 1 Ubuntu client | Ubuntu (SSH) | You want a genuine three-tier Linux stack (web → middleware → db) |
 | [`deployments/multi-environment-ring-fencing`](deployments/multi-environment-ring-fencing) | That same four-host stack replicated into 2–3 isolated rings (prod/uat/dev), plus one shared bastion and control node — 14 instances at three rings | Ubuntu (SSH), shared | You want to see environment isolation, and to prove it holds |
 | [`deployments/custom`](deployments/custom) | Whatever you configure | Either, both, or neither | You want full control — this is the pre-split behaviour |
@@ -91,18 +91,44 @@ deployment's identity, and it is checked into git rather than living in an
 un-versioned `terraform.tfvars`.
 
 If you need a different shape, use `deployments/custom` — do not edit the fixed
-ones. `custom` exposes all 71 estate inputs and is a drop-in replacement for the
-old repository root, so an existing `terraform.tfvars` works there unchanged.
+ones. `custom` mirrors 73 of the estate module's 74 inputs — all but `base_name`,
+which `modules/naming` composes — and adds five of its own (`name_prefix`,
+`environment`, `project`, `owner`, `cost_center`) to feed that module: 78
+variables in total. It is a drop-in replacement for the old repository root, so
+an existing `terraform.tfvars` works there unchanged.
+
+The mirror is **hand-maintained**. A new estate input has to be copied into
+`deployments/custom/variables.tf` and threaded through its `main.tf` by hand or
+it is simply unreachable from `custom`, with no error to tell you so. That is how
+`servicedesk_db_password` was missed on its first pass: Ansible read a key
+Terraform never wrote, the lookup resolved to `''`, and the app account quietly
+shared the MySQL root password.
 
 ### Why two writable DCs need two different roles
 
 `windows_server_roles` in the `adds` deployment is `["dc", "adc", "rodc",
-"client"]`, not `["dc", "dc", "rodc", "client"]`. The Ansible playbook
+"client", "fileshare"]`, not `["dc", "dc", ...]`. The Ansible playbook
 `windows-adds.yml` runs `microsoft.ad.domain`, which **creates a forest**, against
 every host in `role_dc` — so two hosts tagged `Role=dc` would each build their own
 `alcor.co.in` rather than one joining the other. `role_adc` is promoted into the
 **existing** forest by `windows-adc.yml` (`microsoft.ad.domain_controller`,
 writable). Order matters: `dc` must be first, and the estate module enforces it.
+
+The list is also **append-only**: `modules/compute-windows` keys its `for_each` on
+`tostring(idx + 1)`, so an entry's position *is* the instance's identity.
+`fileshare` therefore sits last, after `client`, rather than next to it — putting
+it anywhere else would rename every host after the insertion point and Terraform
+would destroy and recreate them.
+
+That fifth host exists to give `playbooks/windows-share.yml` somewhere to land;
+`converge.sh` has always run that play, and until now no deployment provided a
+`role_fileshare` Windows host for it. It is a plain domain member (no
+`Domain_Controller` tag), so `windows-domain-join.yml` joins it first and the
+share play then publishes `C:\Shares\data` read-only to `Authenticated Users` —
+a principal that only means anything once the host is in the forest, which is why
+the join has to come first. Read the path back with
+`terraform output windows_fileshare_unc`. No security-group change was needed for
+SMB: the Windows SG already admits every port from the whole VPC.
 
 ---
 
@@ -114,14 +140,16 @@ writable). Order matters: `dc` must be first, and the estate module enforces it.
   use), and a dedicated **management** tier that hosts the Ansible control node.
 - **Private by default**: workloads have no public IPs; the bastion is the only
   internet-facing SSH entry point, locked to an admin CIDR allow-list.
-- **Defence in depth**: IMDSv2 enforced, KMS-encrypted EBS, least-privilege IAM,
-  SG-to-SG rules, and SSM/EC2/S3 VPC endpoints keeping management traffic off the
-  public internet.
+- **Defence in depth at the edge**: IMDSv2 enforced, KMS-encrypted EBS,
+  least-privilege IAM, and SSM/EC2/S3 VPC endpoints keeping management traffic
+  off the public internet. Note that this stops at the VPC boundary — see
+  [Compute](#compute--linux--windows) for the deliberately flat east-west
+  security-group posture inside it.
 - **Consistent naming & tagging** from a single source of truth, plus a random
   alphanumeric suffix appended to every resource name for global uniqueness.
 - **Ansible-ready**: a private control node with EC2-inventory + Secrets Manager
-  IAM, SG-to-SG SSH/WinRM push paths, a WinRM listener bootstrap on Windows, and a
-  discovery tag contract (`OS` / `Role` / `Environment`).
+  IAM, a WinRM listener bootstrap on Windows, and a discovery tag contract
+  (`OS` / `Role` / `Environment`).
 - **Local state backend** — no S3/DynamoDB required to get started.
 
 ---
@@ -154,15 +182,20 @@ writable). Order matters: `dc` must be first, and the estate module enforces it.
    └─────────────────────────┘
 
    VPC endpoints: ssm, ssmmessages, ec2messages, ec2 (interface) + s3 (gateway)
-   Route 53 private zone: A record per host (bastion, linux-*, win-*, ansible-control, repo)
+   Route 53 private zone: A record per host — bastion, winbastion, amazon-N, ubuntu-N,
+                          sles15-N/sles16-N, rhel8-N/rhel9-N/rhel10-N, win-N,
+                          ansible-control, repo  (there is no "linux-" prefix)
 ```
 
-Push paths created by the control node (SG-to-SG, only while it exists):
+Management push paths. These are **not** SG-to-SG rules — the repo contains no
+`aws_security_group_rule` resources at all. Each workload SG simply admits every
+port from the VPC CIDR, so the control node reaches its targets the same way any
+other in-VPC host would:
 
 ```
-   ansible-control SG ──SSH/22────▶ Linux workloads SG
-   ansible-control SG ──WinRM/5986▶ Windows workloads SG
-   bastion SG ─────────SSH/22─────▶ ansible-control SG   (admin access)
+   ansible-control ──SSH/22──────▶ Linux workloads    (inside the VPC CIDR)
+   ansible-control ──WinRM/5986──▶ Windows workloads  (inside the VPC CIDR)
+   bastion ─────────SSH/22───────▶ ansible-control    (admin access)
 ```
 
 Module composition (values flow only through inputs/outputs):
@@ -191,7 +224,7 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
 ```
 .
 ├── deployments/                # ROOT MODULES — run terraform from one of these
-│   ├── adds/                   #   AD forest: dc + adc + rodc + client, Windows bastion
+│   ├── adds/                   #   AD forest: dc + adc + rodc + client + fileshare, Windows bastion
 │   ├── web-app/                #   Ubuntu web + middleware + db + client, Ubuntu bastion
 │   ├── multi-environment-ring-fencing/
 │   │                           #   that stack x 2-3 isolated rings + shared admin plane
@@ -269,8 +302,10 @@ down into the estate.
    produced centrally and overridable from one place.
 4. **Consistent multi-tagging** — a standard tag set plus arbitrary user tags, applied
    both via the provider `default_tags` block and per-resource `Name`/role merges.
-5. **Security first** — private by default, least-privilege IAM, IMDSv2, KMS
-   encryption, SG-to-SG rules, VPC endpoints, secrets out of code/state.
+5. **Security first at the perimeter** — private by default, least-privilege IAM,
+   IMDSv2, KMS encryption, VPC endpoints, secrets out of code/state. East-west
+   traffic inside the VPC is deliberately unrestricted; see
+   [Compute](#compute--linux--windows).
 6. **Clean versions & state** — pinned `required_version` and provider versions; a
    local backend that needs no external infrastructure.
 
@@ -293,7 +328,7 @@ down into the estate.
 Choose a deployment and run Terraform **from that directory**.
 
 ```bash
-# An Active Directory forest (2 writable DCs + RODC + client)
+# An Active Directory forest (2 writable DCs + RODC + client + file server)
 cd deployments/adds
 cp terraform.tfvars.example terraform.tfvars
 # Minimum edits:
@@ -309,6 +344,8 @@ cp terraform.tfvars.example terraform.tfvars
 # ...or full control
 cd deployments/custom
 cp terraform.tfvars.example terraform.tfvars
+# The shape it ships with is a cheap smoke test and runs NEITHER demo app.
+# Section 6b of that file has ready-made role lists for both — uncomment one.
 
 terraform init
 terraform plan
@@ -388,9 +425,14 @@ functional and are **not** suffixed (only resource names / `Name` tags are).
   locked to `bastion_allowed_cidrs`. A variable validation **requires at least one
   CIDR**; `0.0.0.0/0` is permitted (for roaming users) but exposes SSH to the internet,
   so a specific admin `/32` is strongly preferred.
-- **Least-privilege SGs.** Linux accepts SSH only from the bastion and (when present)
-  the control node SG. Windows accepts RDP from the bastion/VPC and WinRM only from the
-  control node SG — never the internet.
+- **Flat east-west, hard north-south.** This is the one place the lab is *not*
+  least-privilege, and it is deliberate. Every workload SG admits all ports from
+  the VPC CIDR, so any host can reach any other on any port; what the SGs stop is
+  traffic from outside the VPC, which is dropped by the default deny. The upside
+  is that a new application port never needs a Terraform change; the cost is no
+  internal segmentation. If you want to see segmentation enforced, use
+  `deployments/multi-environment-ring-fencing`, which is the one deployment that
+  fences its rings from each other.
 - **Encryption.** All root and data EBS volumes are encrypted; a dedicated KMS key with
   rotation is created by default, or supply your own via `kms_key_id`.
 - **IMDSv2 enforced** on every instance (`http_tokens = required`).
@@ -444,8 +486,12 @@ single subnet in the first AZ and hosts the Ansible control node.
 The `dns` module creates a **Route 53 private hosted zone** (`private_dns_zone_name`,
 default `internal.example.local`) associated with the VPC, and one **A record per
 host**, generated dynamically from a map so adding an instance auto-registers it.
-Records include `bastion`, `linux-<name>`, `win-<name>`, `ansible-control`, and a
-stable `repo` alias — e.g. `ansible-control.internal.example.local`.
+Each compute module contributes its own prefix, so the record names are
+`bastion`, `winbastion`, `amazon-<n>`, `ubuntu-<n>`, `sles15-<n>` / `sles16-<n>`,
+`rhel8-<n>` / `rhel9-<n>` / `rhel10-<n>`, `win-<n>`, `ansible-control`, and a
+stable `repo` alias — e.g. `ubuntu-1.internal.example.local`. **There is no
+`linux-` prefix**; the per-distro prefix is what keeps the maps from colliding
+when they are merged.
 
 ---
 
@@ -498,17 +544,37 @@ The group name is derived from the tag **verbatim**, so the casing is
 load-bearing: `Role=Middleware` yields `role_Middleware`, which matches no
 playbook and fails with a bare "no hosts matched".
 
-Adding a role value means editing the allow-list in **six** places, not one:
-`modules/estate/variables.tf`, `deployments/custom/variables.tf` (a hand-
-maintained mirror), and each of the four `modules/compute-<distro>/variables.tf`.
-The child-module validation is the real gate — miss it and `terraform plan`
-fails with a message that points at the module, not at your tfvars.
+Adding a role value means editing the allow-list in several places, not one, and
+the count differs by OS. The child-module validation is the real gate — miss it
+and `terraform plan` fails with a message that points at the module, not at your
+tfvars.
+
+A **Linux** role has to be added in seven files: `modules/estate/variables.tf`,
+`modules/estate-ringfenced/variables.tf` (the `tiers` variable),
+`deployments/custom/variables.tf` (a hand-maintained mirror), and each of
+`modules/compute-{amazonlinux,ubuntu,sles,rhel}/variables.tf`. Because SLES
+carries two releases and RHEL three, that is 22 separate `contains([...])`
+conditions holding the identical list `["db", "web", "middleware", "fileshare",
+"client"]`. Grep for that literal and change every hit.
+
+A **Windows** role is easier: only `modules/estate/variables.tf` and
+`deployments/custom/variables.tf` validate the values. `modules/compute-windows`
+deliberately has no role allow-list — it checks only the ≤10 length and the
+first-entry-must-be-`dc` rule — so an unrecognised Windows role is caught one
+level up or not at all.
 
 **The lists are append-only in practice.** `for_each` is keyed on the list index
 and the subnet is `subnet_ids[idx % az_count]`, so inserting or reordering an
 entry changes the name *and* the AZ of every server after it — which replaces
 instances you did not intend to touch. In `deployments/web-app`, `middleware` is
-therefore the 4th entry even though it sits between web and db logically.
+therefore the 4th entry even though it sits between web and db logically, and in
+`deployments/adds` the file server is the 5th entry even though it belongs beside
+the client. Both look untidy on purpose.
+
+(SLES and RHEL key on `"<pool>-<idx + 1>"` — `rhel9-1` — rather than a bare
+index, because those families carry several releases side by side. Each release
+is its own pool, so appending to `rhel9_server_roles` leaves `rhel8` and `rhel10`
+alone. The append-only rule is the same within a pool.)
 
 Each OS list is distributed across the chosen availability zones using **round robin**
 by list order: server *i* lands in AZ `i % number_of_azs`. For example,
@@ -521,12 +587,23 @@ windows-1 (dc) → AZ-a    windows-2 (web) → AZ-b    windows-3 (fileshare) →
 Instances are named `…-linux-amazon-1`, `…-windows-2`, etc.; the number of AZs is set by
 `availability_zones` / `az_count`.
 
-**Linux SG** — SSH (22) from the bastion SG, and from the control node SG when present.
+**The workload security groups are not per-port, and there are no SG-to-SG
+rules.** Each distro gets one SG whose single ingress rule is `from_port = 0`,
+`to_port = 0`, `protocol = "-1"` — *everything* — sourced from CIDRs:
+`[vpc_cidr]` for Amazon Linux, SLES, RHEL and Windows, and `[vpc_cidr] +
+trusted_cidrs` for Ubuntu, the one family that takes extra ranges. Non-VPC
+inbound is still dropped by the default deny, and the bastions are deliberately
+*not* in these groups: they keep their own admin-CIDR-locked SGs.
 
-**Windows SG** — RDP (3389) from the bastion SG and VPC range; WinRM HTTPS (5986) from
-the control node SG when present. First-boot `user_data` ensures the SSM agent, sets the
-local admin account from `windows_admin_username`/`windows_admin_password`, and stands
-up a WinRM HTTPS listener (self-signed cert).
+The practical consequence, which is easy to get wrong in the other direction:
+**a new application port never needs a Terraform change.** Service Desk moving to
+`:8091`, the ZMS services on `:8001`–`:8003`, SMB `445` on the new AD file server
+— all already reachable estate-wide the moment the process listens. It is a lab
+posture, not a production one; do not copy it into something real.
+
+First-boot `user_data` on Windows ensures the SSM agent, sets the local admin
+account from `windows_admin_username`/`windows_admin_password`, and stands up a
+WinRM HTTPS listener (self-signed cert).
 
 Every instance carries the discovery tags **`OS`** (`linux`/`windows`), **`Role`** (the
 lowercase value you assigned), and **`Environment`** (from the standard tag set).
@@ -620,9 +697,11 @@ plus everything a push-based flow needs (`enable_ansible_control`, default `true
   resolve the secret with no hardcoded IDs — e.g. `ansible-playbook -e @/etc/ansible/secret_vars.yml …`.
   This deliberately couples the control node's provisioning to those secret values (a
   legitimate cross-machine handoff, since Terraform builds the consumer).
-- **Push paths (SG-to-SG).** Managed Linux hosts accept **SSH/22** from the control
-  node SG; managed Windows hosts accept **WinRM HTTPS/5986** from it. These rules exist
-  only while the control node exists.
+- **Push paths (no SG rules involved).** The control node reaches Linux hosts on
+  **SSH/22** and Windows hosts on **WinRM HTTPS/5986** purely because every workload
+  SG admits all ports from the VPC CIDR. Nothing is scoped to the control node's own
+  SG, and no rule is added or removed when `enable_ansible_control` flips — turning
+  the control node off removes the pusher, not a permission.
 - **Discovery tags.** `OS`, `Role`, and `Environment` on every instance form the contract
   the dynamic inventory groups and `--limit` on.
 - **Private DNS.** The control node registers `ansible-control.<zone>` and a `repo.<zone>`
@@ -664,7 +743,12 @@ Linux hosts. Bastion login user is `ubuntu`; Amazon Linux is `ec2-user`; Ubuntu 
 ```bash
 BASTION=$(terraform output -raw bastion_public_ip)
 KEY=$(terraform output -raw private_key_path)
-LINUX_IP=$(terraform output -json linux_private_ips | jq -r '.amazon')
+# These maps are keyed by POSITION in the role list, not by distro or hostname:
+# linux_private_ips  -> amazon-1, ubuntu-1, sles15-1, rhel9-1, ...
+# windows_private_ips -> "1", "2", "3", ...   (bare index; quote it in jq)
+terraform output -json linux_private_ips | jq .      # look before you guess
+
+LINUX_IP=$(terraform output -json linux_private_ips | jq -r '."amazon-1"')
 
 ssh -i "$KEY" -o ProxyJump=ubuntu@"$BASTION" ec2-user@"$LINUX_IP"   # Amazon Linux
 ssh -i "$KEY" -o ProxyJump=ubuntu@"$BASTION" ubuntu@"$LINUX_IP"     # Ubuntu
@@ -673,11 +757,12 @@ ssh -i "$KEY" -o ProxyJump=ubuntu@"$BASTION" ubuntu@"$LINUX_IP"     # Ubuntu
 **RDP to a Windows host** (tunnel through the bastion, or use Session Manager):
 
 ```bash
-WIN_IP=$(terraform output -json windows_private_ips | jq -r '.win2022')
+# In deployments/adds: 1=dc, 2=adc, 3=rodc, 4=client, 5=fileshare.
+WIN_IP=$(terraform output -json windows_private_ips | jq -r '."1"')
 ssh -i "$KEY" -L 3389:"$WIN_IP":3389 ubuntu@"$BASTION"   # then RDP to localhost:3389
 
 # Or Session Manager port-forwarding (no bastion, no open ports):
-WIN_ID=$(terraform output -json windows_instance_ids | jq -r '.win2022')
+WIN_ID=$(terraform output -json windows_instance_ids | jq -r '."1"')
 aws ssm start-session --target "$WIN_ID" \
   --document-name AWS-StartPortForwardingSession \
   --parameters '{"portNumber":["3389"],"localPortNumber":["3389"]}'
@@ -765,7 +850,10 @@ requires. On Linux/macOS the equivalent is `chmod 600 <key_name>.pem`.
 | `amazon_linux_server_roles` | list(string) | `["db","web"]` | One entry per Amazon Linux server (**≥2**); lowercase role → `Role` tag → `role_<value>` group. |
 | `ubuntu_server_roles` | list(string) | `["db","web"]` | One entry per Ubuntu server (**≥2**); lowercase role → `Role` tag / group. Allowed: `db`, `web`, `middleware`, `fileshare`, `client`. **Append only** — the index is the `for_each` key and the AZ selector. |
 | `windows_server_roles` | list(string) | `["dc","web"]` | One entry per Windows server; first entry must be `dc`. Allowed: `dc`, `adc` (additional writable DC), `rodc`, `fileshare`, `web`, `client`. `dc`/`adc`/`rodc` also get `Domain_Controller=Enabled`. |
-| `linux_instance_type` | string | `t3.medium` | Size for all Linux servers. |
+| `amazon_linux_instance_type` | string | `t3.medium` | Size for all Amazon Linux servers. There is **no** single `linux_instance_type`; each family is sized separately. |
+| `ubuntu_instance_type` | string | `t3.medium` | Size for all Ubuntu servers. |
+| `sles_instance_type` | string | `t3.medium` | Size for all SLES servers (both the 15 and 16 pools). |
+| `rhel_instance_type` | string | `t3.medium` | Size for all RHEL servers (all three pools). |
 | `windows_instance_type` | string | `t3.large` | Size for all Windows servers. |
 | `amazon_linux_ami_ssm_parameter` | string | AL2023 SSM param | Amazon Linux AMI source. |
 | `ubuntu_ami_ssm_parameter` | string | Ubuntu 24.04 SSM param | Ubuntu AMI source. |
@@ -786,10 +874,12 @@ requires. On Linux/macOS the equivalent is `chmod 600 <key_name>.pem`.
 | `reconverge_minutes` | number | `15` | `ansible-pull` interval (when URL set). |
 | `populate_ansible_secret` | bool | `true` | Write the consolidated secret JSON (SSH key + WinRM account) from Terraform. |
 
-Each `*_server_roles` list has one entry per server (length ≥ 2). With `N` entries and
-`A` AZs, server `i` (0-indexed) is placed in AZ `i % A`. Assign roles from the canonical
-set (`dc`, `web`, `db`, `fileshare`, `client`) so the `role_<value>` groups match the
-control-repo playbooks.
+Each `*_server_roles` list has one entry per server, up to 10; an empty list is
+allowed only when the matching `enable_*_compute` toggle is `false`. With `N`
+entries and `A` AZs, server `i` (0-indexed) is placed in AZ `i % A`. Assign roles
+from the canonical sets — Linux `db`, `web`, `middleware`, `fileshare`, `client`;
+Windows `dc`, `adc`, `rodc`, `fileshare`, `web`, `client` — so the `role_<value>`
+groups match the control-repo playbooks.
 
 ---
 
@@ -807,7 +897,14 @@ control-repo playbooks.
 `bastion_private_ip`, `linux_instance_ids`, `linux_private_ips`, `linux_public_ips`,
 `windows_instance_ids`, `windows_private_ips`, `windows_public_ips`,
 `all_host_private_ips`, `all_host_public_ips`. (Workloads are private, so their
-public-IP maps are empty — only the bastion has a public IP.)
+public-IP maps are empty — only the bastion has a public IP.) The per-family maps
+are keyed by list position: `amazon-1`, `ubuntu-1`, `sles15-1`, `rhel9-1`, and
+bare `1`/`2`/`3` for Windows. `all_host_private_ips` re-keys those as `win-1`,
+`amazon-1`, … alongside `bastion`, `winbastion` and the control node.
+
+`deployments/adds` adds one output of its own, `windows_fileshare_unc` — the
+`\\<ip>\data` path of the share `windows-share.yml` publishes on Windows instance
+5.
 
 **Ansible control node** — `ansible_control_private_ip`, `ansible_control_instance_id`,
 `ansible_control_security_group_id`, `ansible_control_fqdn`, `ansible_secret_arn`,
@@ -877,19 +974,46 @@ A condensed view of each module's variables (root passes these via the wiring in
 | Change network size/layout | `vpc_cidr`, `*_subnet_cidrs`, `availability_zones` |
 | Cheaper non-prod networking | `single_nat_gateway = true` |
 | Add/remove servers + assign roles | `amazon_linux_server_roles`, `ubuntu_server_roles`, `windows_server_roles` (list entry per server) |
-| Resize servers / pick AMIs | `linux_instance_type`, `windows_instance_type`, `*_ami_ssm_parameter` |
-| Spread servers over more AZs | `availability_zones` / `az_count` (round-robin follows automatically) |
+| Resize servers / pick AMIs | `amazon_linux_instance_type`, `ubuntu_instance_type`, `sles_instance_type`, `rhel_instance_type`, `windows_instance_type`, `*_ami_ssm_parameter` |
+| Spread servers over more AZs | `availability_zones` (round-robin follows automatically; `az_count` is **not** a root input here — the compute modules derive it as `length(subnet_ids)`) |
 | Lock down / open SSH source | `bastion_allowed_cidrs` |
 | Disable the Ansible control node | `enable_ansible_control = false` |
 | Auto-pull Ansible content | `control_repo_url`, `control_repo_branch`, `reconverge_minutes` |
 | Give Ansible artifact access | `artifact_bucket` (scoped S3 read on instances) |
 
+### Running a demo application from `custom`
+
+The shape `deployments/custom/terraform.tfvars.example` ships with is a **smoke
+test**: it proves the estate builds and the inventory populates, and it runs
+neither demo app. That failure is silent, which is the trap. Both applications
+resolve their peers as a role group intersected with a distro group —
+
+```
+groups['role_db'] | intersect(groups['distro_ubuntu']) | first
+```
+
+— so a missing role is not an error, it is an empty list. The play skips with
+"Could not match supplied host pattern", converge stays green, and nothing is
+deployed. If you expected an app and got silence, this is why.
+
+**Section 6b of that tfvars example** carries two ready-made, commented-out role
+lists. Uncomment one and comment out the active lines in section 6:
+
+| Recipe | Lists | Result |
+|---|---|---|
+| A — Service Desk | `ubuntu_server_roles = ["web", "middleware", "db", "client"]`, every other family off | The three-tier app from `deployments/web-app`. Also set `servicedesk_db_password` (section 11) or `sdapp` silently falls back to the MySQL root password |
+| B — ZMS microservices | `ubuntu = ["web"]`, `amazon = ["web","db"]`, `sles15 = ["web","db"]`, `rhel9 = ["web","db"]` | The four-distro lab: every service crosses a distro boundary to reach its database. Cannot run on fewer distros — disable one and the services crossing it skip |
+
+Both recipes turn Windows off, but `windows_admin_password` is still required: it
+has no default, and Terraform validates variables whether or not anything
+consumes them.
+
 ---
 
 ## Bring-up & apply order
 
-0. `cd deployments/<adds|web-app|custom>` — Terraform is never run from the
-   repository root.
+0. `cd deployments/<adds|web-app|multi-environment-ring-fencing|custom>` —
+   Terraform is never run from the repository root.
 1. `cp terraform.tfvars.example terraform.tfvars` and set `bastion_allowed_cidrs`
    (+ `windows_admin_password` and `dsrm_password` for `adds` or a Windows-enabled
    `custom`).
@@ -947,7 +1071,7 @@ Notes:
 | `apply` fails on `bastion_allowed_cidrs` | Required with ≥1 CIDR; set your admin `/32` (or `0.0.0.0/0` to allow any source). |
 | `apply` fails on `windows_admin_password` | Required with no default; set it or export `TF_VAR_windows_admin_password`. |
 | Can't reach a private host | Connect through the bastion (`ProxyJump`) or Session Manager; private hosts have no public IP by design. |
-| WinRM auth fails from Ansible | Confirm the WinRM secret value was set out of band and the control node SG rule (5986) is present (`enable_ansible_control = true`). |
+| WinRM auth fails from Ansible | Read the consolidated secret and confirm the WinRM keys actually hold values. Terraform populates them by default (`populate_ansible_secret = true`); if you set it `false`, the container exists but the JSON is empty and Ansible resolves the credentials to `''` rather than erroring. There is no SG rule to check — 5986 is already open from the whole VPC CIDR. |
 | Ansible inventory empty | Confirm the control node role has `ec2:Describe*` and instances carry `OS`/`Role` tags. |
 | Two applies clobber state | Local backend has no locking — run Terraform from one place only. |
 | Ansible converging the wrong estate's hosts | Two deployments share an account+region and the control node predates the `ANSIBLE_ESTATE` filter. Give each deployment a distinct `environment` and rebuild the control node — see [Running more than one deployment](#running-more-than-one-deployment). |

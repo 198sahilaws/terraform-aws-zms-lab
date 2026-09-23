@@ -12,6 +12,7 @@
 #    4. Encryption
 #    5. Access — bastions
 #    6. SERVER ROLES  ← what gets deployed, all operating systems in one place
+#    6b. RECIPES — ready-made shapes that run the two demo applications
 #    7. Instance sizing
 #    8. AMI selection (advanced / optional)
 #    9. Windows administrator account
@@ -113,9 +114,22 @@ enable_windows_bastion = false # Windows Server jump host, RDP
 #
 #  ALLOWED ROLES
 #    Linux (all distros) : db, web, middleware, fileshare, client
-#    Windows             : dc, rodc, fileshare, web, client
+#    Windows             : dc, adc, rodc, fileshare, web, client
 #                          The FIRST entry MUST be "dc" (see below).
-#                          "dc" and "rodc" also get Domain_Controller=Enabled
+#                          "dc", "adc" and "rodc" also get
+#                          Domain_Controller=Enabled
+#
+#  THE LISTS ARE APPEND-ONLY ONCE APPLIED
+#    Every compute module keys its for_each on the entry's POSITION, so a role's
+#    index IS the instance's identity. Adding at the end creates one new server.
+#    Inserting, removing from the middle or reordering renames every server
+#    after the change point, and Terraform destroys and recreates each of them.
+#    Plan before you apply and read the replace lines.
+#
+#    (Windows, Amazon Linux and Ubuntu key on tostring(idx + 1); SLES and RHEL
+#    key on "<pool>-<idx + 1>", e.g. rhel9-1, because those families carry
+#    several releases side by side. Each release is its own pool, so appending
+#    to rhel9_server_roles leaves rhel8 and rhel10 untouched.)
 #
 #  EVERY OS FAMILY HAS AN ON/OFF SWITCH
 #    Set enable_<family>_compute = false to deploy none of that OS. The role
@@ -136,12 +150,22 @@ ubuntu_server_roles   = ["db", "web"]
 
 # --- Windows Server 2022 -----------------------------------------------------
 # THE FIRST ENTRY MUST BE "dc". windows-adds.yml builds the AD forest on the
-# role_dc host, and every other Windows playbook (domain-join, rodc, iis,
+# role_dc host, and every other Windows playbook (adc, domain-join, rodc, iis,
 # share, client) assumes that domain already exists. Making the DC instance 1
 # guarantees it is created first and keeps the ordering obvious.
-#   ["dc", "web"]                    <- valid
-#   ["dc", "rodc", "web", "fileshare"] <- valid
-#   ["web", "dc"]                    <- REJECTED at plan time
+#   ["dc", "web"]                             <- valid
+#   ["dc", "adc", "rodc", "web", "fileshare"] <- valid
+#   ["web", "dc"]                             <- REJECTED at plan time
+#
+# A SECOND WRITABLE DC MUST BE TAGGED "adc", NEVER A SECOND "dc".
+# windows-adds.yml runs microsoft.ad.domain — create-a-new-forest — against
+# EVERY host in role_dc, so two hosts tagged Role=dc each build their own
+# separate copy of the domain and you end up with two islands that share a name.
+# role_adc is handled by windows-adc.yml, which promotes into the EXISTING
+# forest using domain_join_username / domain_join_password. Only one host in the
+# estate may ever carry Role=dc.
+#   ["dc", "dc"]  <- accepted by Terraform, BREAKS the forest in Ansible
+#   ["dc", "adc"] <- what you actually want
 enable_windows_compute = true
 windows_server_roles   = ["dc", "web"]
 
@@ -161,6 +185,127 @@ enable_rhel_compute = false
 rhel8_server_roles  = [] # e.g. ["db", "web"]
 rhel9_server_roles  = ["db", "web"]
 rhel10_server_roles = [] # e.g. ["web", "client"]
+
+
+###############################################################################
+# 6b. RECIPES  —  SHAPES THAT ACTUALLY RUN THE DEMO APPLICATIONS
+#
+#  The shape above is a cheap smoke test: it proves the estate builds, the
+#  inventory populates and the baseline roles apply. It runs NEITHER demo app,
+#  because neither one has all the roles it needs. Both applications resolve
+#  their peers as a role group intersected with a distro group — e.g.
+#
+#      groups['role_db'] | intersect(groups['distro_ubuntu']) | first
+#
+#  — so a missing role is not an error, it is an empty list, and the play that
+#  needs it skips with "Could not match supplied host pattern". Converge stays
+#  green and nothing is deployed. If you expected an app and got silence, come
+#  back here and compare your lists against the recipes below.
+#
+#  Each recipe is a COMPLETE replacement for the enable_* / *_server_roles lines
+#  in section 6. Uncomment one block, comment out the corresponding active lines
+#  above, and leave every other section as it is. Do not merge the two recipes
+#  into one estate unless you want to pay for both.
+#
+#  BOTH RECIPES TURN WINDOWS OFF, BUT windows_admin_password IS STILL REQUIRED.
+#  It has no default, and Terraform validates variables whether or not anything
+#  consumes them, so a plan fails on the missing value before it ever notices
+#  that enable_windows_compute is false. Supply any policy-compliant string.
+#
+#  BEFORE YOU SWITCH AN APPLIED ESTATE: the lists are append-only (see section
+#  6). Moving from the default shape to a recipe rewrites the lists in place, so
+#  Terraform will destroy and recreate servers. On a lab that is fine; just do
+#  not be surprised by the plan.
+#-----------------------------------------------------------------------------
+#
+#  RECIPE A — SERVICE DESK, THREE TIERS ON UBUNTU
+#
+#  Reproduces deployments/web-app inside the custom deployment. Four Ubuntu
+#  servers plus the control node and one bastion; nothing else runs.
+#
+#    role_web        gunicorn :8090, HTML only, holds NO database credential
+#    role_middleware gunicorn :8091, all the business logic and all the SQL
+#    role_db         MySQL 8, schema `servicedesk`
+#    role_client     sd-traffic systemd timer, real HTTP against :8090
+#
+#  The request path is client -> web:8090 -> middleware:8091 -> db:3306, three
+#  hosts and three TCP hops, which is the entire point of the app.
+#
+#  ALSO REQUIRED: set servicedesk_db_password in section 11. Leave it empty and
+#  the app account `sdapp` silently falls back to the MySQL root password —
+#  converge still goes green and the warning is easy to miss in the log.
+#
+#  Verify afterwards from the control node:
+#    curl -s http://<web-ip>:8090/stats
+#    ansible-playbook playbooks/servicedesk-verify.yml
+#
+# enable_ubuntu_compute = true
+# ubuntu_server_roles   = ["web", "middleware", "db", "client"]
+#
+# enable_amazon_linux_compute = false
+# amazon_linux_server_roles   = []
+# enable_windows_compute      = false
+# windows_server_roles        = []
+# enable_sles_compute         = false
+# sles15_server_roles         = []
+# sles16_server_roles         = []
+# enable_rhel_compute         = false
+# rhel8_server_roles          = []
+# rhel9_server_roles          = []
+# rhel10_server_roles         = []
+#
+#-----------------------------------------------------------------------------
+#
+#  RECIPE B — ZMS MICROSERVICES, FOUR DISTROS
+#
+#  The cross-distro lab in vars/zms-app.yml. Seven servers: every service
+#  crosses a distro boundary to reach its database, so the traffic is real TCP
+#  between hosts rather than a loopback that would work even on one box.
+#
+#    service     app host                port   database host
+#    ----------  ----------------------  -----  ----------------------
+#    catalog     role_web  & ubuntu      8001   role_db & amazon
+#    inventory   role_web  & amazon      8002   role_db & sles
+#    orders      role_web  & rhel        8003   role_db & rhel
+#    storefront  role_web  & sles        8080   (none — calls the three)
+#
+#  Read the shape below against that table: Amazon needs both a db (catalog's)
+#  and a web (inventory's app); SLES needs both a db (inventory's) and a web
+#  (the storefront); RHEL needs both, and they are the same service's two
+#  halves; Ubuntu needs only a web. THIS LAB CANNOT RUN ON FEWER DISTROS —
+#  disable any one of the four and the services that cross it skip silently.
+#
+#  NO UBUNTU DATABASE, ON PURPOSE: playbooks/ubuntu-mysql.yml installs Oracle
+#  MySQL, and this application is MariaDB-only, so distro_ubuntu is absent from
+#  every db_distro_group. Adding "db" to the Ubuntu list here would build a host
+#  that no service ever connects to.
+#
+#  COST: seven t3.medium workloads plus the control node and a bastion, and SLES
+#  and RHEL are PAYG marketplace images — meaningfully pricier per hour than
+#  Amazon Linux or Ubuntu. Destroy it when you are done looking at it.
+#
+#  Verify afterwards:
+#    curl -s http://<sles-web-ip>:8080/
+#    ansible-playbook playbooks/zms-app-verify.yml
+#
+# enable_ubuntu_compute = true
+# ubuntu_server_roles   = ["web"]
+#
+# enable_amazon_linux_compute = true
+# amazon_linux_server_roles   = ["web", "db"]
+#
+# enable_sles_compute = true
+# sles15_server_roles = ["web", "db"]
+# sles16_server_roles = []
+#
+# enable_rhel_compute = true
+# rhel8_server_roles  = []
+# rhel9_server_roles  = ["web", "db"]
+# rhel10_server_roles = []
+#
+# enable_windows_compute = false
+# windows_server_roles   = []
+###############################################################################
 
 
 ###############################################################################
@@ -283,16 +428,23 @@ populate_ansible_secret = true
 #     All optional (default empty) — prefer TF_VAR_* env vars over committing.
 ###############################################################################
 
-# dsrm_password        = "..."                     # windows-adds (AD safe-mode)
-# domain_join_username = "ALCOR\\joinadmin"        # windows-domain-join / windows-rodc
-# domain_join_password = "..."                     # windows-domain-join / windows-rodc
+# dsrm_password        = "..."                     # windows-adds / windows-adc / windows-rodc
+# domain_join_username = "ALCOR\\joinadmin"        # windows-adc / windows-rodc / windows-domain-join
+# domain_join_password = "..."                     # windows-adc / windows-rodc / windows-domain-join
 # mysql_root_password  = "..."                     # all *-mysql / *-mariadb playbooks
 # samba_password       = "..."                     # linux-fileshare (Samba account)
 #
 # servicedesk_db_password = "..."                  # servicedesk-db / servicedesk-middleware
 #     The Service Desk app account ('sdapp'), deliberately NOT the root password
 #     above. Leave it unset and servicedesk-db.yml falls back to root, which
-#     hands the middleware tier full control of the instance.
+#     hands the middleware tier full control of the instance. SET THIS whenever
+#     you use Recipe A in section 6b — the fallback is a warning in the converge
+#     log, not an error, so an unset value is easy to ship by accident.
+#
+#  These are the only Service-Desk-related knobs. There is no key for the ZMS
+#  microservices lab yet: its app account reuses mysql_root_password unless you
+#  override zms_app_db_password_override on the Ansible side. If you run Recipe
+#  B, that is the gap to be aware of.
 
 
 ###############################################################################

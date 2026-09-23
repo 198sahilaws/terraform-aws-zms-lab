@@ -3,8 +3,8 @@
 #############################
 #
 # Only the knobs that legitimately vary per operator are exposed. The estate's
-# SHAPE (2 DCs + 1 RODC + 1 client, Windows bastion, no Linux workloads) is
-# fixed in main.tf. For full control use ../custom.
+# SHAPE (2 DCs + 1 RODC + 1 client + 1 file server, Windows bastion, no Linux
+# workloads) is fixed in main.tf. For full control use ../custom.
 
 #############################
 # Naming & tagging
@@ -101,7 +101,7 @@ variable "bastion_allowed_cidrs" {
 #############################
 
 variable "windows_instance_type" {
-  description = "Instance type for the four Windows servers. Domain controllers want headroom; t3.medium is the practical floor."
+  description = "Instance type for the five Windows servers (dc, adc, rodc, client, fileshare). Domain controllers want headroom; t3.medium is the practical floor. One size applies to all five — the file server does not get its own knob."
   type        = string
   default     = "t3.medium"
 }

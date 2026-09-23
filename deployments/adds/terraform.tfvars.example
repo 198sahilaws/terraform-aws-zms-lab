@@ -2,7 +2,13 @@
 # adds-deployment — copy to terraform.tfvars and edit.
 #
 #   1 forest-root DC + 1 additional writable DC + 1 RODC + 1 domain-joined client
+#   + 1 domain-joined SMB file server
 #   1 Windows bastion (RDP)  +  1 Ansible control node
+#
+# Five Windows servers plus the bastion and the control node — seven instances.
+# The file server is what gives playbooks/windows-share.yml a host to land on; it
+# publishes C:\Shares\data as the "data" share once it has been domain-joined.
+# Read the UNC path back with: terraform output windows_fileshare_unc
 #
 # The machine list is FIXED by this deployment. To change it, use ../custom.
 #
@@ -38,6 +44,7 @@ private_dns_zone_name = "alcor.co.in"
 bastion_allowed_cidrs = ["YOUR.ADMIN.IP/32"]
 
 # --- Sizing ------------------------------------------------------------------
+# One size covers all five Windows servers. t3.medium is the floor for a DC.
 windows_instance_type         = "t3.medium"
 windows_bastion_instance_type = "t3.medium"
 ansible_control_instance_type = "t3.medium"
