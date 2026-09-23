@@ -33,6 +33,18 @@ output "dns_records" {
   value       = { for k, i in aws_instance.ubuntu : "ubuntu-${k}" => i.private_ip }
 }
 
+# The role map, derived from var.ubuntu_server_roles and therefore KNOWN AT PLAN
+# TIME. instances_detail.role looks like the same information but is NOT: it
+# reads the Role tag back off aws_instance, so before the instance exists it is
+# unknown, and any caller that builds map KEYS from it produces a for_each
+# Terraform cannot expand ("map includes keys derived from resource attributes").
+#
+# Use this output for keys, instances_detail for values.
+output "roles_by_key" {
+  description = "Map of instance key => Role tag value, taken from the input variable rather than from the created instance, so it is known during plan and safe to build map keys from."
+  value       = { for k, v in local.instances : k => v.role }
+}
+
 output "instances_detail" {
   description = "Per-instance details (Name, ID, subnet, IPs, login user) for connection summaries."
   value = {

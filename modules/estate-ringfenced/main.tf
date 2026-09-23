@@ -278,17 +278,34 @@ module "compute_ubuntu" {
 }
 
 locals {
-  # Flat {ring}-{tier} => detail map, rebuilt from instances_detail rather than
-  # merged from each call's dns_records output — those key on the for_each index
+  # Flat {ring}-{tier} addressing, rebuilt per ring rather than merged from each
+  # call's dns_records output — those key on the module's for_each index
   # ("ubuntu-1"), which is identical in every ring and would collapse three
   # rings into one on merge.
-  ring_instances = merge([
+  #
+  # KEYS MUST BE KNOWN AT PLAN TIME. This index is therefore built from
+  # roles_by_key, which compute-ubuntu derives from its INPUT variable, and not
+  # from instances_detail.role, which is the Role tag read back off a
+  # not-yet-created aws_instance. The two carry the same string but the second
+  # is unknown until apply, and module.dns does `for_each = var.instance_records`
+  # — so keying off it fails the plan with "Invalid for_each argument: map
+  # includes keys derived from resource attributes". Keys here, values below.
+  ring_host_index = merge([
     for env, m in module.compute_ubuntu : {
-      for k, d in m.instances_detail : "${env}-${d.role}" => merge(d, { environment = env })
+      for k, role in m.roles_by_key : "${env}-${role}" => { env = env, key = k }
     }
   ]...)
 
-  ring_dns_records = { for k, d in local.ring_instances : k => d.private_ip }
+  # Values, which are allowed to be unknown until apply.
+  ring_instances = {
+    for host, ref in local.ring_host_index :
+    host => merge(module.compute_ubuntu[ref.env].instances_detail[ref.key], { environment = ref.env })
+  }
+
+  ring_dns_records = {
+    for host, ref in local.ring_host_index :
+    host => module.compute_ubuntu[ref.env].private_ips[ref.key]
+  }
 }
 
 #############################
