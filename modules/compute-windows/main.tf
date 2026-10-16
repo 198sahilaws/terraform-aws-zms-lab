@@ -154,6 +154,21 @@ resource "aws_instance" "windows" {
   iam_instance_profile   = var.iam_instance_profile
   user_data              = local.user_data
 
+  # The bootstrap script above is `<persist>false</persist>` — EC2Launch runs it
+  # ONCE, on first boot. Without this flag, editing it (or changing
+  # windows_admin_username/password, which are interpolated into it) only
+  # rewrites the attribute: the apply reports success and the running host keeps
+  # the old admin account and the old WinRM config.
+  #
+  # NOTE this is the one module where replacement is not free. A host carrying
+  # Domain_Controller = "Enabled" holds the AD database, and replacing it
+  # destroys the domain; the remaining members then need re-joining. That is
+  # recoverable here — playbooks/windows-adds.yml rebuilds the forest from
+  # scratch — but check `terraform plan` before accepting a replacement of the
+  # DC, and prefer rotating the admin password through Ansible over editing the
+  # Terraform variable.
+  user_data_replace_on_change = true
+
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
@@ -178,4 +193,14 @@ resource "aws_instance" "windows" {
     # A "dc"-role Windows server is also flagged as the domain controller.
     each.value.is_dc ? { Domain_Controller = "Enabled" } : {},
   )
+
+  lifecycle {
+    # `ami` comes from an SSM public parameter that is re-read on every plan and
+    # is ForceNew. Microsoft republishes the Windows Server "latest" parameter on
+    # every Patch Tuesday, so without this a routine apply a month after build
+    # proposes destroying every Windows host — the domain controller included.
+    # Re-imaging is now deliberate:
+    #   terraform apply -replace='module.estate.module.windows[0].aws_instance.windows["dc1"]'
+    ignore_changes = [ami]
+  }
 }

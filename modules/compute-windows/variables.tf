@@ -67,13 +67,30 @@ variable "root_volume_size" {
 }
 
 variable "windows_server_roles" {
-  description = "One entry per Windows server (list length = count, 1-10). Each lowercase value becomes the Role tag and the role_<value> inventory group (e.g. [\"dc\", \"web\"]). Roles \"dc\" (forest root), \"adc\" (additional writable DC) and \"rodc\" (read-only DC) also get Domain_Controller=Enabled. Round-robined across AZs by list order."
+  description = "One entry per Windows server (list length = count, 1-10). Each lowercase value becomes the Role tag and the role_<value> inventory group (e.g. [\"dc\", \"web\"]). Allowed Windows roles: dc (forest root), adc (additional writable DC), rodc (read-only DC), fileshare, web, client. The first three also get Domain_Controller=Enabled. The FIRST entry must be \"dc\". Round-robined across AZs by list order."
   type        = list(string)
   default     = ["dc", "web"]
 
   validation {
     condition     = length(var.windows_server_roles) <= 10
     error_message = "windows_server_roles must contain at most 10 entries."
+  }
+
+  validation {
+    # ADDED 2026-10-15. deployments/custom/variables.tf already carried this
+    # check; the module did not, so anyone calling the module directly — or the
+    # adds deployment, which hardcodes its list here rather than passing a
+    # variable through custom's validation — could set a role the estate has no
+    # meaning for. The cost is not a failed apply but a silently useless host:
+    # the Role tag becomes an inventory group (role_<value>) that no playbook in
+    # ZMS-AWS-Ansible-2 targets, so the instance boots, joins nothing, and is
+    # configured by the package baseline alone.
+    #
+    # Mirrors the Linux precedent at modules/compute-amazonlinux/variables.tf.
+    # Keep this list, the one in deployments/custom/variables.tf, and the
+    # description above in step.
+    condition     = alltrue([for r in var.windows_server_roles : contains(["dc", "adc", "rodc", "fileshare", "web", "client"], r)])
+    error_message = "Allowed Windows roles are: dc, adc, rodc, fileshare, web, client."
   }
 
   validation {

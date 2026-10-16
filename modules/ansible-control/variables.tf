@@ -53,11 +53,9 @@ variable "root_volume_size" {
   default     = 20
 }
 
-variable "repo_volume_size" {
-  description = "Size in GiB of the persistent repo EBS volume mounted at /srv/repos."
-  type        = number
-  default     = 20
-}
+# REMOVED 2026-10-15: `repo_volume_size`. The volume it sized was attached and
+# never mounted; see the note in main.tf. The control repo lives on the root
+# volume at /opt/control-repo, so size it with `root_volume_size` instead.
 
 variable "kms_key_id" {
   description = "KMS key ARN/ID for EBS encryption. Null uses the account default EBS key."
@@ -66,9 +64,9 @@ variable "kms_key_id" {
 }
 
 variable "attach_secrets_policy" {
-  description = "Attach the scoped secretsmanager:GetSecretValue policy for secret_arn. Plan-known flag (the ARN itself resolves at apply time). Set false for standalone use without secrets."
+  description = "Attach the scoped secretsmanager:GetSecretValue policy for secret_arn. Plan-known flag (the ARN itself resolves at apply time). Defaults FALSE so that standalone use — no secret_arn — works out of the box; set true (and pass a secret_arn) when the caller wires in the secrets module. Both estate modules do."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "aws_region" {
@@ -95,19 +93,19 @@ variable "estate_tag" {
 }
 
 variable "control_repo_url" {
-  description = "Optional Git URL for ansible-pull. Empty skips the pull cron."
+  description = "Git URL the control node clones to /opt/control-repo at bootstrap. Empty is a supported state: the bootstrap script logs it and disables its own retry timer, so the node comes up with no Ansible automation."
   type        = string
   default     = ""
 }
 
 variable "control_repo_branch" {
-  description = "Branch/checkout for ansible-pull."
+  description = "Branch the control repo is cloned at and reset --hard to on every bootstrap run."
   type        = string
   default     = "main"
 }
 
 variable "reconverge_minutes" {
-  description = "ansible-pull reconverge interval in minutes (when control_repo_url is set)."
+  description = "Self-converge interval in minutes, injected into the node for the control repo's own reconverge automation. Not ansible-pull: the control node PUSHES to the estate."
   type        = number
   default     = 15
 }

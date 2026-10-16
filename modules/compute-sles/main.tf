@@ -177,6 +177,12 @@ resource "aws_instance" "sles" {
       - systemctl enable --now amazon-ssm-agent 2>/dev/null || zypper --non-interactive install -y amazon-ssm-agent 2>/dev/null && systemctl enable --now amazon-ssm-agent 2>/dev/null || true
   EOT
 
+  # cloud-init only executes user-data on FIRST boot. Without this flag, editing
+  # the block above updates the user_data attribute in place and the running
+  # host never re-runs it — the apply looks clean and changes nothing on the box.
+  # Replacement is safe: these are stateless lab workloads that Ansible rebuilds.
+  user_data_replace_on_change = true
+
   # OS=linux puts these hosts in os_linux (SSH + become settings).
   # Distro=sles selects inventory/group_vars/distro_sles.yml — ONE group for both
   # releases, because zypper / apache2 / mariadb / samba behave the same on 15
@@ -190,4 +196,14 @@ resource "aws_instance" "sles" {
     OSVersion = each.value.major
     Role      = each.value.role
   })
+
+  lifecycle {
+    # `ami` is ForceNew, and the pool lookup above uses `most_recent = true`, so
+    # a new SUSE publish turns an unrelated apply into a rebuild of every SLES
+    # host. Re-imaging is now deliberate:
+    #   terraform apply -replace='module.estate.module.sles[0].aws_instance.sles["sles15-1"]'
+    # Pinning a specific image instead is still available via the explicit
+    # per-pool AMI ID variables.
+    ignore_changes = [ami]
+  }
 }

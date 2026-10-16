@@ -81,6 +81,13 @@ resource "aws_instance" "ubuntu" {
       condition     = !var.name_by_role || length(distinct(var.ubuntu_server_roles)) == length(var.ubuntu_server_roles)
       error_message = "name_by_role = true requires every entry in ubuntu_server_roles to be unique; two hosts would otherwise share a Name tag."
     }
+
+    # `ami` comes from an SSM public parameter that is re-read on every plan and
+    # is ForceNew. Without this, the day Canonical republishes "latest" an
+    # otherwise unrelated apply proposes destroying and rebuilding every Ubuntu
+    # host — including the three-tier Service Desk. Re-imaging is now deliberate:
+    #   terraform apply -replace='module.estate.module.ubuntu[0].aws_instance.ubuntu["web"]'
+    ignore_changes = [ami]
   }
 
   ami                    = data.aws_ssm_parameter.ami.value
@@ -113,6 +120,12 @@ resource "aws_instance" "ubuntu" {
     runcmd:
       - systemctl enable --now snap.amazon-ssm-agent.amazon-ssm-agent.service 2>/dev/null || systemctl enable --now amazon-ssm-agent 2>/dev/null || true
   EOT
+
+  # cloud-init only executes user-data on FIRST boot. Without this flag, editing
+  # the block above updates the user_data attribute in place and the running
+  # host never re-runs it — the apply looks clean and changes nothing on the box.
+  # Replacement is safe: these are stateless lab workloads that Ansible rebuilds.
+  user_data_replace_on_change = true
 
   # OS=linux puts these hosts in os_linux (SSH + become settings).
   # Distro=ubuntu selects inventory/group_vars/distro_ubuntu.yml (login user

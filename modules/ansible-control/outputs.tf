@@ -22,8 +22,3 @@ output "instance_profile_name" {
   description = "Name of the control node instance profile."
   value       = aws_iam_instance_profile.control.name
 }
-
-output "repo_volume_id" {
-  description = "ID of the persistent repo EBS volume."
-  value       = aws_ebs_volume.repos.id
-}

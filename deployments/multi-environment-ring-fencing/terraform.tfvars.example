@@ -95,7 +95,7 @@ bastion_instance_type = "t3.micro"
 # This control node converges every ring, so it works harder than in a
 # single-environment estate.
 ansible_control_instance_type = "t3.medium"
-ansible_repo_volume_size      = 20
+ansible_control_root_volume_size = 30
 
 # --- Keys & encryption -------------------------------------------------------
 create_kms_key = true

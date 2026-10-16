@@ -177,6 +177,12 @@ resource "aws_instance" "rhel" {
       - systemctl enable --now amazon-ssm-agent 2>/dev/null || dnf install -y https://s3.${var.aws_region}.amazonaws.com/amazon-ssm-${var.aws_region}/latest/linux_amd64/amazon-ssm-agent.rpm 2>/dev/null && systemctl enable --now amazon-ssm-agent 2>/dev/null || true
   EOT
 
+  # cloud-init only executes user-data on FIRST boot. Without this flag, editing
+  # the block above updates the user_data attribute in place and the running
+  # host never re-runs it — the apply looks clean and changes nothing on the box.
+  # Replacement is safe: these are stateless lab workloads that Ansible rebuilds.
+  user_data_replace_on_change = true
+
   # OS=linux puts these hosts in os_linux (SSH + become settings).
   # Distro=rhel selects inventory/group_vars/distro_rhel.yml (login user); one
   # group for all majors keeps the playbooks version-agnostic — dnf, httpd,
@@ -190,4 +196,15 @@ resource "aws_instance" "rhel" {
     OSVersion = each.value.major
     Role      = each.value.role
   })
+
+  lifecycle {
+    # `ami` is ForceNew, and the pool lookup above uses `most_recent = true`
+    # against a filter Red Hat republishes under constantly. Without this, an
+    # otherwise unrelated apply proposes destroying and rebuilding every RHEL
+    # host the moment a new image lands. Re-imaging is now deliberate:
+    #   terraform apply -replace='module.estate.module.rhel[0].aws_instance.rhel["rhel9-1"]'
+    # Pinning a specific image instead is still available via the explicit
+    # per-pool AMI ID variables.
+    ignore_changes = [ami]
+  }
 }

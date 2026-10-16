@@ -118,10 +118,13 @@ variable "ansible_control_instance_type" {
   default     = "t3.medium"
 }
 
-variable "ansible_repo_volume_size" {
-  description = "Size in GiB of the control node's persistent repo EBS volume."
+# RENAMED 2026-10-15 from `ansible_repo_volume_size` — that volume was never
+# formatted or mounted and has been removed. /opt/control-repo is on the root
+# volume, which is what this sizes.
+variable "ansible_control_root_volume_size" {
+  description = "Size in GiB of the control node's root EBS volume. This is where /opt/control-repo lives."
   type        = number
-  default     = 20
+  default     = 30
 }
 
 variable "windows_ami_ssm_parameter" {

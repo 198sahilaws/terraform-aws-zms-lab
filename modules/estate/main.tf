@@ -141,7 +141,7 @@ module "ansible_control" {
   subnet_id           = module.network.management_subnet_ids[0]
   key_name            = module.keypair.key_name
   instance_type       = var.ansible_control_instance_type
-  repo_volume_size    = var.ansible_repo_volume_size
+  root_volume_size    = var.ansible_control_root_volume_size
   kms_key_id          = local.ebs_kms_key_id
   aws_region          = var.aws_region
   secret_arn          = module.secrets[0].secret_arn
@@ -149,6 +149,11 @@ module "ansible_control" {
   control_repo_url    = var.control_repo_url
   control_repo_branch = var.control_repo_branch
   reconverge_minutes  = var.reconverge_minutes
+
+  # Opt in explicitly. The module defaults this to false so that a standalone
+  # control node with no secret_arn still applies; this estate always creates
+  # the secret above, so it always wants the scoped read policy.
+  attach_secrets_policy = true
 
   # Estate scope for the dynamic inventory. The Environment tag is what
   # separates two deployments sharing one account and region.

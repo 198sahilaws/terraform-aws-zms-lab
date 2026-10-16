@@ -41,7 +41,7 @@ bastion_allowed_cidrs = ["YOUR.ADMIN.IP/32"]
 ubuntu_instance_type          = "t3.medium"
 bastion_instance_type         = "t3.micro"
 ansible_control_instance_type = "t3.medium"
-ansible_repo_volume_size      = 20
+ansible_control_root_volume_size = 30
 
 # --- Keys & encryption -------------------------------------------------------
 create_kms_key = true

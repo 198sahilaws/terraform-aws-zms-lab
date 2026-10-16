@@ -139,9 +139,18 @@ variable "enable_ansible_control" {
 }
 
 variable "bastion_allowed_cidrs" {
-  description = "CIDRs permitted to SSH to the bastion. A /32 where possible."
+  description = "CIDRs permitted to SSH to the shared bastion. Set to your admin IP(s); a /32 where possible. 0.0.0.0/0 is permitted (e.g. roaming users) but exposes SSH to the whole internet."
   type        = list(string)
-  default     = []
+  # NO DEFAULT, matching modules/estate. The `default = []` this replaced meant
+  # a direct consumer of this module could apply a complete estate whose only
+  # way in — the single shared bastion — admitted nobody, and find out after
+  # fourteen instances were running. The deployment layer already validated
+  # this; the module did not, so the two disagreed.
+
+  validation {
+    condition     = length(var.bastion_allowed_cidrs) > 0
+    error_message = "Set bastion_allowed_cidrs to at least one CIDR (use a specific admin /32 where possible)."
+  }
 }
 
 #############################
@@ -166,10 +175,14 @@ variable "ansible_control_instance_type" {
   default     = "t3.medium"
 }
 
-variable "ansible_repo_volume_size" {
-  description = "Size in GiB of the control node's persistent repo EBS volume."
+# RENAMED 2026-10-15 from `ansible_repo_volume_size`, which sized a separate
+# EBS volume that was attached at /dev/sdf and never formatted or mounted. The
+# control repo has always lived on the ROOT volume at /opt/control-repo, so
+# this now sizes the thing it actually needs to size.
+variable "ansible_control_root_volume_size" {
+  description = "Size in GiB of the control node's root EBS volume. This is where /opt/control-repo lives."
   type        = number
-  default     = 20
+  default     = 30
 }
 
 variable "ubuntu_ami_ssm_parameter" {
@@ -213,9 +226,17 @@ variable "private_key_path" {
 }
 
 variable "random_suffix_length" {
-  description = "Length of the random alphanumeric stack suffix appended to every resource name."
+  description = "Length of the random lowercase-alphanumeric suffix appended to every resource name (5-7)."
   type        = number
   default     = 6
+
+  # Bound matches modules/estate. Below 5 the suffix stops being a reliable
+  # collision guard between two estates in one account; above 7 the composed
+  # names start running into per-resource name limits.
+  validation {
+    condition     = var.random_suffix_length >= 5 && var.random_suffix_length <= 7
+    error_message = "random_suffix_length must be between 5 and 7."
+  }
 }
 
 variable "artifact_bucket" {
@@ -229,19 +250,25 @@ variable "artifact_bucket" {
 #############################
 
 variable "control_repo_url" {
-  description = "Git URL the control node clones for its Ansible config. Empty skips the clone/converge automation."
+  # Default aligned with modules/estate 2026-10-15. It was "", so a direct
+  # consumer of this module got a control node that cloned nothing, installed
+  # no timers and converged no rings — a silent no-op, since an empty URL is a
+  # SUPPORTED state (the bootstrap script logs it and disables its own retry
+  # timer). The ring-fencing deployment always passed a URL, so this only ever
+  # bit someone calling the module directly.
+  description = "Git URL the control node clones for its Ansible push config. Empty skips the clone/reconverge automation."
   type        = string
-  default     = ""
+  default     = "https://github.com/198sahilaws/ZMS-AWS-Ansible-2.git"
 }
 
 variable "control_repo_branch" {
-  description = "Branch to check out on the control node."
+  description = "Branch the control repo is cloned at and reset --hard to on every bootstrap run."
   type        = string
   default     = "main"
 }
 
 variable "reconverge_minutes" {
-  description = "Reconverge interval in minutes."
+  description = "Self-converge interval in minutes, injected into the control node for the control repo's own reconverge automation. Not ansible-pull: the control node PUSHES to the rings."
   type        = number
   default     = 15
 }

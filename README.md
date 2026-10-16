@@ -2,7 +2,9 @@
 
 A highly modular, variable-driven Terraform stack that builds a secure, multi-AZ
 AWS estate: a VPC with public / application / EKS / **management** subnet tiers,
-high-availability NAT, a single bastion SSH entry point, private Linux and Windows
+high-availability NAT, optional Linux (SSH) and Windows (RDP) bastions — each
+independently toggleable, and `deployments/adds` ships with the Linux one off —
+private Linux and Windows
 workloads, a Route 53 private zone, KMS-encrypted storage, and a dedicated
 **Ansible control node** for push-based software management.
 
@@ -10,10 +12,11 @@ Every meaningful value is driven by an input variable with a documented default.
 The stack is deployable with **only `terraform.tfvars` edits** — no source changes
 are needed to customise names, tags, sizes, CIDRs, instances, or the control plane.
 
-The estate is composed **once**, in `modules/estate/`, and consumed by three
-interchangeable root modules under `deployments/`. Pick the one that matches the
-lab you want and run Terraform from that directory — see
-**[Deployments](#deployments)**.
+The estate is composed **once**, in `modules/estate/`, and consumed by four
+interchangeable root modules under `deployments/` — `adds`, `web-app`, `custom`
+and `multi-environment-ring-fencing` (that last one composes the sibling
+`modules/estate-ringfenced/` instead). Pick the one that matches the lab you want
+and run Terraform from that directory — see **[Deployments](#deployments)**.
 
 ---
 
@@ -121,7 +124,8 @@ it anywhere else would rename every host after the insertion point and Terraform
 would destroy and recreate them.
 
 That fifth host exists to give `playbooks/windows-share.yml` somewhere to land;
-`converge.sh` has always run that play, and until now no deployment provided a
+the Ansible repo's `scripts/converge.sh` has always run that play, and until now
+no deployment provided a
 `role_fileshare` Windows host for it. It is a plain domain member (no
 `Domain_Controller` tag), so `windows-domain-join.yml` joins it first and the
 share play then publishes `C:\Shares\data` read-only to `Authenticated Users` —
@@ -134,8 +138,11 @@ SMB: the Windows SG already admits every port from the whole VPC.
 
 ## Highlights
 
-- **10 composable modules**, wired only through inputs/outputs — no module reaches
-  into another's internals.
+- **17 modules**, wired only through inputs/outputs — no module reaches into
+  another's internals. `modules/estate/main.tf` composes 13 of them into the
+  standard estate; the other four are `estate` itself, plus `naming`,
+  `estate-ringfenced` and `network-ringfence`, which serve the ring-fenced
+  variant.
 - **Four subnet tiers per AZ**: public, private application, private EKS (future
   use), and a dedicated **management** tier that hosts the Ansible control node.
 - **Private by default**: workloads have no public IPs; the bastion is the only
@@ -206,14 +213,14 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
      ├─ keypair ──▶ TLS key pair + aws_key_pair + local .pem (bastion + all Linux hosts)
      ├─ deployment ▶ instance IAM role/profile (SSM core for Session Manager access)
      ├─ secrets ──▶ one consolidated Secrets Manager secret (JSON: SSH key + WinRM account)
-     ├─ ansible-control ▶ control node in the management subnet: SG, IAM, repo EBS
+     ├─ ansible-control ▶ control node in the management subnet: SG, IAM, instance
      ├─ bastion ──▶ Ubuntu jump host in a public subnet (only SSH ingress)
      ├─ bastion-windows ▶ optional Windows jump host in a public subnet (RDP)
      ├─ compute-amazonlinux ▶ Amazon Linux 2023, private
      ├─ compute-ubuntu ▶ Ubuntu 24.04, private
      ├─ compute-sles ▶ optional SLES 15 SP7 / 16, private
      ├─ compute-rhel ▶ optional RHEL 8 / 9 / 10, private
-     ├─ compute-windows ▶ Windows 2019 + 2022, private, WinRM from control
+     ├─ compute-windows ▶ Windows Server 2022, private, WinRM from control
      └─ dns ──────▶ private hosted zone + dynamic A records for every host
 ```
 
@@ -240,7 +247,7 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
 └── modules/
     ├── estate/                 # composes everything below into one estate
     │   ├── main.tf             #   KMS key, random suffix, all module wiring
-    │   ├── variables.tf        #   the 73 estate inputs
+    │   ├── variables.tf        #   the 74 estate inputs
     │   ├── outputs.tf          #   51 outputs
     │   └── templates/          #   connection-details.tftpl
     ├── estate-ringfenced/      # sibling of estate/: one compute-ubuntu per environment ring
@@ -258,7 +265,7 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
     ├── compute-ubuntu/         # Ubuntu 24.04 workloads
     ├── compute-sles/           # SLES 15 SP7 / 16 workloads
     ├── compute-rhel/           # RHEL 8 / 9 / 10 workloads
-    └── compute-windows/        # Windows Server 2019 + 2022 workloads
+    └── compute-windows/        # Windows Server 2022 workloads (one AMI parameter)
 ```
 
 **`modules/naming` is called from the root, not from `modules/estate`.** Each
@@ -276,18 +283,20 @@ down into the estate.
 | `estate` | Composes every module below into one complete estate. Owns the random suffix and the optional KMS key. Declares no provider and no backend — that is the root's job. | `random_string`, `aws_kms_key`/`aws_kms_alias`, `local_file`, and the 13 module calls |
 | `naming` | Single source of truth for names + merged tags. No AWS resources. Called from each ROOT, not from `estate`. | locals only (`base_name`, `tags`) |
 | `network` | VPC, internet gateway, per-AZ NAT, four subnet tiers, route tables, VPC endpoints. | `aws_vpc`, `aws_internet_gateway`, `aws_subnet` ×4 tiers, `aws_eip`/`aws_nat_gateway`, `aws_route_table`/`aws_route`, `aws_vpc_endpoint` (interface + s3), endpoint SG |
-| `keypair` | Generates an SSH key pair; writes the private key locally; optional SSM mirror. | `tls_private_key`, `aws_key_pair`, `local_sensitive_file`, optional `aws_ssm_parameter` |
+| `keypair` | Generates an SSH key pair; writes the private key locally; repairs its file permissions; optional SSM mirror. | `tls_private_key`, `aws_key_pair`, `local_sensitive_file`, `terraform_data.key_permissions` (the `icacls`/`chmod` fix), optional `aws_ssm_parameter` |
 | `deployment` | IAM instance profile for managed hosts: SSM core (+ scoped S3 read). | `aws_iam_role`, `aws_iam_role_policy_attachment`, optional `aws_iam_role_policy`, `aws_iam_instance_profile` |
-| `secrets` | One consolidated Secrets Manager secret (JSON: SSH key + WinRM account). | `aws_secretsmanager_secret`, optional `aws_secretsmanager_secret_version` |
-| `ansible-control` | Private control node + IAM (EC2 inventory + secrets read + SSM core) + repo EBS. | `aws_security_group`, `aws_iam_role`/policies/profile, `aws_instance`, `aws_ebs_volume` + attachment |
+| `secrets` | One consolidated Secrets Manager secret holding all nine credential keys (SSH key, WinRM account, DSRM, domain-join, and the three database passwords). | `aws_secretsmanager_secret`, optional `aws_secretsmanager_secret_version` |
+| `ansible-control` | Private control node + IAM (EC2 inventory + secrets read + SSM core). Single root volume; the control repo lives at `/opt/control-repo`. | `aws_security_group`, `aws_iam_role`/policies/profile, `aws_instance` |
 | `bastion` | Ubuntu jump host in a public subnet; the only public SSH ingress. | `aws_security_group`, `aws_instance`, `aws_eip` |
 | `bastion-windows` | Optional Windows jump host in a public subnet; RDP entry point. Tagged `OS=bastion` so Ansible never targets it. | `aws_security_group`, `aws_instance`, `aws_eip` |
-| `compute-amazonlinux` | Amazon Linux 2023 workloads, private. AMI via SSM public parameter. | `aws_security_group`, `aws_instance` (for_each), `aws_ssm_parameter` |
-| `compute-ubuntu` | Ubuntu 24.04 workloads, private. AMI via SSM public parameter; snap-aware SSM agent enable. | `aws_security_group`, `aws_instance` (for_each), `aws_ssm_parameter` |
-| `compute-sles` | Optional SLES 15 SP7 / 16 workloads, private. One pool per release; AMI by owner + name filter. | `aws_security_group`, `aws_instance` (for_each), `aws_ami` (for_each) |
-| `compute-rhel` | Optional RHEL 8 / 9 / 10 workloads, private. One pool per major; AMI by owner + name filter. | `aws_security_group`, `aws_instance` (for_each), `aws_ami` (for_each) |
-| `compute-windows` | Windows Server 2019 + 2022 workloads, private, WinRM listener. | `aws_security_group`, `aws_instance` (for_each) |
+| `compute-amazonlinux` | Amazon Linux 2023 workloads, private. AMI via SSM public parameter. | `aws_security_group`, `aws_instance` (for_each); *data* `aws_ssm_parameter` |
+| `compute-ubuntu` | Ubuntu 24.04 workloads, private. AMI via SSM public parameter; snap-aware SSM agent enable. The only compute module that accepts `trusted_cidrs`. | `aws_security_group`, `aws_instance` (for_each); *data* `aws_ssm_parameter` |
+| `compute-sles` | Optional SLES 15 SP7 / 16 workloads, private. One pool per release; AMI by owner + name filter. | `aws_security_group`, `aws_instance` (for_each); *data* `aws_ami` (for_each) |
+| `compute-rhel` | Optional RHEL 8 / 9 / 10 workloads, private. One pool per major; AMI by owner + name filter. | `aws_security_group`, `aws_instance` (for_each); *data* `aws_ami` (for_each) |
+| `compute-windows` | Windows Server 2022 workloads (default AMI parameter; override for 2019), private, WinRM listener. | `aws_security_group`, `aws_instance` (for_each); *data* `aws_ssm_parameter` |
 | `dns` | Route 53 private hosted zone + one A record per host. | `aws_route53_zone`, `aws_route53_record` (for_each) |
+| `estate-ringfenced` | Sibling of `estate`, used only by `deployments/multi-environment-ring-fencing`. Instantiates `compute-ubuntu` once per environment ring. | `random_string`, KMS, and its own module wiring |
+| `network-ringfence` | VPC for the ring-fenced estate: public + management + one `ring` subnet tier, with per-ring route tables. | `aws_vpc`, `aws_subnet` (public/management/ring), `aws_nat_gateway`, per-ring `aws_route_table`, `aws_vpc_endpoint` |
 
 ---
 
@@ -523,15 +532,23 @@ from SSM public parameters.
 
 ### Servers, explicit roles & round-robin AZ placement
 
-The estate is defined by **three role-list variables**, one per OS. Each list has
-**one entry per server** (list length = server count, minimum 2), and the value is
-that server's **role**:
+The estate is defined by its **role-list variables**, one per OS family (and one
+per release pool for SLES and RHEL). Each list has **one entry per server** — list
+length *is* the server count — and the value is that server's **role**. The only
+length constraint any of them validates is a **maximum of 10**; an empty list is
+valid everywhere and simply produces no servers of that kind. There is no minimum
+of two, despite what the defaults might suggest. (The one exception is the
+ring-fenced estate's `tiers` variable, which genuinely does require 1–10 entries
+and validates that they are unique.)
 
-| Variable | OS | Default AMI | Default |
-|---|---|---|---|
-| `amazon_linux_server_roles` | Amazon Linux 2023 | `amazon_linux_ami_ssm_parameter` | `["db", "web"]` |
-| `ubuntu_server_roles` | Ubuntu 24.04 | `ubuntu_ami_ssm_parameter` | `["db", "web"]` |
-| `windows_server_roles` | Windows Server 2022 | `windows_ami_ssm_parameter` | `[]` — no Windows hosts unless you ask for them |
+Defaults differ between the **estate module** and the **`custom` root module**, which
+is a frequent source of confusion — the table below gives both:
+
+| Variable | OS | Default AMI | `modules/estate` default | `deployments/custom` default |
+|---|---|---|---|---|
+| `amazon_linux_server_roles` | Amazon Linux 2023 | `amazon_linux_ami_ssm_parameter` | `["db", "web"]` | `["db", "web"]` |
+| `ubuntu_server_roles` | Ubuntu 24.04 | `ubuntu_ami_ssm_parameter` | `["db", "web"]` | `["db", "web"]` |
+| `windows_server_roles` | Windows Server 2022 | `windows_ami_ssm_parameter` | `[]` — no Windows hosts unless a caller asks | `["dc", "web"]` |
 
 Roles are **lowercase canonical values**. Linux accepts `db`, `web`, `middleware`,
 `fileshare` and `client`; Windows accepts `dc`, `adc`, `rodc`, `web`, `fileshare`
@@ -584,8 +601,35 @@ by list order: server *i* lands in AZ `i % number_of_azs`. For example,
 windows-1 (dc) → AZ-a    windows-2 (web) → AZ-b    windows-3 (fileshare) → AZ-a
 ```
 
-Instances are named `…-linux-amazon-1`, `…-windows-2`, etc.; the number of AZs is set by
-`availability_zones` / `az_count`.
+Instances are named `<base>-<family>-<n><suffix>` — e.g. `zms-dev-amazonlinux-1-a1b2c3`,
+`zms-dev-windows-2-a1b2c3`, `zms-dev-rhel9-1-a1b2c3`.
+
+The EC2 `Name` tag, the output-map key and the DNS record are **not always the
+same string**, which is the usual reason a `jq` lookup comes back `null`. SLES and
+RHEL are the easy case — tag, key and record all use the pool form (`rhel9-1`).
+The others diverge:
+
+| Family | EC2 `Name` tag | Module output key | `linux_private_ips` key | DNS record |
+|---|---|---|---|---|
+| Amazon Linux | `…-amazonlinux-1-…` | `"1"` | `amazon-1` | `amazon-1` |
+| Ubuntu | `…-ubuntu-1-…` | `"1"` | `ubuntu-1` | `ubuntu-1` |
+| SLES / RHEL | `…-sles15-1-…`, `…-rhel9-1-…` | `sles15-1`, `rhel9-1` | same | same |
+| Windows | `…-windows-1-…` | `"1"` | n/a | `win-1` |
+
+Windows is the one to watch: three different spellings of the same host.
+
+One exception to the name format above: `compute-ubuntu` takes a `name_by_role`
+flag that renames instances to `<base>-<role><suffix>` instead of numbering them.
+`estate-ringfenced` sets it, so in `deployments/multi-environment-ring-fencing`
+hosts are named `zms-ringfence-prod-web-<suffix>` and their DNS records are
+`<ring>-<tier>`. Nothing else in the repo turns it on.
+
+The AZ count that drives
+the round-robin is **derived, not configured**: each compute module computes
+`az_count = length(var.subnet_ids)` internally, and the subnet list comes from
+`availability_zones`. `az_count` is a root input only in
+`deployments/multi-environment-ring-fencing`; on the estate path, widen
+`availability_zones` and the spread follows.
 
 **The workload security groups are not per-port, and there are no SG-to-SG
 rules.** Each distro gets one SG whose single ingress rule is `from_port = 0`,
@@ -613,7 +657,10 @@ Each OS family has its own on/off switch — `enable_amazon_linux_compute`,
 `enable_sles_compute` and `enable_rhel_compute` (default **false**). When a toggle is
 false the matching module is not created at all and its role list is ignored, so you
 can leave the list populated and switch the family back on later. A role list may hold
-1–10 entries, or be empty when its family is disabled.
+**0–10** entries. The validation `error_message` talks about emptying the list only
+when the family is disabled, but that is advice, not enforcement — the condition
+itself is just `length(...) <= 10`, so an empty list on an *enabled* family plans
+fine and simply builds nothing.
 
 **The first `windows_server_roles` entry must be `"dc"`.** `windows-adds.yml` builds the
 AD forest on the `role_dc` host and every later Windows play (additional DC, domain-join,
@@ -659,15 +706,39 @@ Ansible credentials:
   "dsrm_password": "...",
   "domain_join_username": "ALCOR\\joinadmin",
   "domain_join_password": "...",
-  "mysql_root_password": "..."
+  "mysql_root_password": "...",
+  "samba_password": "...",
+  "servicedesk_db_password": "..."
 }
 ```
 
-**Every Ansible playbook reads this one secret** (via `ansible_credentials.<key>`) — no
-per-playbook secret IDs. `ssh_private_key` is mirrored from the generated key pair and
+That is the **complete** list — nine keys, no more. It is worth reading it as a
+contract rather than a sample, because the failure mode when the two sides
+disagree is silent: **a key Ansible reads but Terraform never writes resolves to
+the empty string**, so the play succeeds and the service comes up misconfigured.
+`servicedesk_db_password` was added for exactly this reason when the Service Desk
+app was split into three tiers.
+
+**There is one secret for the whole estate** — no per-playbook secret IDs — but note how
+Ansible reads it. `inventory/group_vars/all.yml` deliberately does *not* bind the
+decrypted JSON to a global `ansible_credentials` dict, because that would put the SSH
+private key and every password in scope for every play, where one stray `debug:` or
+`-vvv` would dump the lot. Instead each play that needs a field looks up only that field,
+inline at the point of use:
+
+```yaml
+"{{ (lookup('amazon.aws.aws_secret', ansible_secret_name, region=aws_region)
+     | from_json).winrm_password }}"
+```
+
+Plays that need no credentials (the package baseline, most of the Linux app plays) never
+touch the secret at all. `ssh_private_key` is mirrored from the generated key pair and
 the WinRM fields from `windows_admin_username`/`windows_admin_password`; the rest are
 driven by `terraform.tfvars` (`dsrm_password`, `domain_join_username`,
-`domain_join_password`, `mysql_root_password`) and default to empty. The secret **name** is fed to the control node at
+`domain_join_password`, `mysql_root_password`, `samba_password`,
+`servicedesk_db_password`) and default to empty. `deployments/adds` deliberately
+passes none of the database passwords and relies on those `""` defaults, which is
+what keeps its plan clean. The secret **name** is fed to the control node at
 deploy time via the injected `ANSIBLE_SECRET_NAME`. `populate_ansible_secret` (default
 `true`) writes the value; set it `false` to create an empty container and set the JSON
 out of band. `recovery_window_in_days` (default 7) controls delete behaviour.
@@ -682,21 +753,41 @@ package and configuration management. This stack provisions a dedicated control 
 plus everything a push-based flow needs (`enable_ansible_control`, default `true`):
 
 - **Control node (`modules/ansible-control`).** An Ubuntu host in the dedicated
-  **management** subnet (private, no public IP), IMDSv2, KMS-encrypted root, plus a
-  persistent encrypted EBS "repo" volume mounted at `/srv/repos`. `cloud-init` installs
-  ansible-core and, if `control_repo_url` is set, schedules an `ansible-pull` reconverge
-  every `reconverge_minutes`. Reach it via the bastion (admin SSH) or Session Manager
-  (it carries `AmazonSSMManagedInstanceCore`).
+  **management** subnet (private, no public IP), IMDSv2, KMS-encrypted root volume
+  (`ansible_control_root_volume_size`, default 30 GiB — the control repo lives on it).
+  Reach it via the bastion (admin SSH) or Session Manager (it carries
+  `AmazonSSMManagedInstanceCore`).
+- **Bootstrap is a retrying systemd timer, not a `runcmd`.** `cloud-init` writes
+  `/usr/local/sbin/zms-control-bootstrap.sh` plus a `zms-control-bootstrap.timer` that
+  re-runs it until it succeeds and then disables itself. The script installs
+  ansible-core, clones `control_repo_url` to **`/opt/control-repo`**, installs the
+  control repo's own `ansible-bootstrap` and `ansible-estate` systemd units, and starts
+  them. This replaced a one-shot `runcmd`: cloud-init never retries, so a transient apt
+  lock or an unready NAT route used to leave the node permanently empty with no recovery
+  short of rebuilding it. Everything lands in `/var/log/zms-control-bootstrap.log`.
+  An empty `control_repo_url` is a supported state — the script logs it and disables the
+  timer.
+- **Push model, not pull.** There is no `ansible-pull`. The two installed timers run
+  `scripts/reconverge.sh` (self-converge: refresh the repo, write the SSH key, check the
+  inventory) and `scripts/converge.sh` (push the whole estate), on the cadences defined
+  by the control repo's own `.timer` units. `reconverge_minutes` is passed through to the
+  node for use by that automation.
 - **Dynamic inventory + secrets IAM.** A dedicated role grants `ec2:Describe*` (for the
   `amazon.aws.aws_ec2` inventory plugin) and `secretsmanager:GetSecretValue` scoped to
-  exactly the single secret ARN — separate from the managed-hosts SSM profile.
+  exactly the single secret ARN — separate from the managed-hosts SSM profile. The
+  secrets policy is attached only when the caller sets `attach_secrets_policy = true`
+  (both estate modules do); the module default is `false` so a standalone control node
+  with no secret still applies.
 - **Build-time Secrets Manager handoff.** The one consolidated secret is created **before**
-  the control node (`depends_on = [module.secrets]`), and Terraform injects its name/ARN +
-  region into the node via `user-data`. `cloud-init` writes `/etc/ansible/secrets.env`
-  (shell-sourceable) and `/etc/ansible/secret_vars.yml` (an Ansible vars file), so playbooks
-  resolve the secret with no hardcoded IDs — e.g. `ansible-playbook -e @/etc/ansible/secret_vars.yml …`.
-  This deliberately couples the control node's provisioning to those secret values (a
-  legitimate cross-machine handoff, since Terraform builds the consumer).
+  the control node (`depends_on = [module.secrets]`), and Terraform injects its name, ARN,
+  region and the estate's `Environment` tag into the node via `user-data`. `cloud-init`
+  writes them to **`/etc/ansible/estate.env`** (`AWS_REGION`, `ANSIBLE_SECRET_NAME`,
+  `ANSIBLE_SECRET_ARN`, `ANSIBLE_ESTATE`, `CONTROL_REPO_DIR`), which is the
+  `EnvironmentFile` for both systemd units. There is no `/etc/ansible/secrets.env` and no
+  `/etc/ansible/secret_vars.yml`. Playbooks resolve the secret at run time via an
+  `amazon.aws.aws_secret` lookup keyed on `ANSIBLE_SECRET_NAME`, field by field — the
+  whole JSON is deliberately never bound to a single `ansible_credentials` variable, so
+  that a `-vvv` run or a failed task cannot dump every credential at once.
 - **Push paths (no SG rules involved).** The control node reaches Linux hosts on
   **SSH/22** and Windows hosts on **WinRM HTTPS/5986** purely because every workload
   SG admits all ports from the VPC CIDR. Nothing is scoped to the control node's own
@@ -704,8 +795,11 @@ plus everything a push-based flow needs (`enable_ansible_control`, default `true
   the control node off removes the pusher, not a permission.
 - **Discovery tags.** `OS`, `Role`, and `Environment` on every instance form the contract
   the dynamic inventory groups and `--limit` on.
-- **Private DNS.** The control node registers `ansible-control.<zone>` and a `repo.<zone>`
-  alias in the private hosted zone.
+- **Private DNS.** The control node registers two A records in the private hosted zone,
+  `ansible-control.<zone>` and `repo.<zone>`, both pointing at the same private IP
+  (`modules/estate/main.tf:44-47`). `repo` is a vestigial alias from when this node was
+  meant to serve a package/Git mirror off a dedicated volume — nothing listens on it
+  today. Use `ansible-control.<zone>`.
 
 > Alternative: because the SSM endpoints/agent are present, you can run **Ansible over
 > SSM** (`amazon.aws.aws_ssm` connection plugin) and skip open SSH/WinRM ports entirely.
@@ -713,8 +807,9 @@ plus everything a push-based flow needs (`enable_ansible_control`, default `true
 
 ### Bring-up order for Ansible
 
-1. `terraform apply` — creates the control node, the single consolidated secret, IAM,
-   and push rules. With `populate_ansible_secret = true` (default) the secret JSON
+1. `terraform apply` — creates the control node, the single consolidated secret and
+   the IAM it needs. (There are no "push rules" to create: the workload SGs already
+   admit the whole VPC CIDR.) With `populate_ansible_secret = true` (default) the secret JSON
    (SSH key + WinRM account) is written automatically — no out-of-band step needed. To
    rotate it later, `put-secret-value` the full JSON:
 
@@ -724,10 +819,10 @@ plus everything a push-based flow needs (`enable_ansible_control`, default `true
      --secret-string '{"ssh_private_key":"...","winrm_username":"zmsadmin","winrm_password":"<pw>"}'
    ```
 
-2. On the control node, the secret name/ARN + region are already in
-   `/etc/ansible/secrets.env` and `/etc/ansible/secret_vars.yml`. Point your `aws_ec2`
-   inventory at `tag:OS` / `tag:Role`; the SSH key and WinRM credential are read from the
-   single secret's JSON at run time using those injected IDs.
+2. On the control node, the secret name/ARN, the region and this estate's
+   `ANSIBLE_ESTATE` scope are already in `/etc/ansible/estate.env`. The control repo's
+   `aws_ec2` inventory reads them from there; the SSH key and WinRM credential are
+   fetched field by field from the single secret's JSON at run time.
 
 ---
 
@@ -741,6 +836,9 @@ Linux hosts. Bastion login user is `ubuntu`; Amazon Linux is `ec2-user`; Ubuntu 
 **SSH to a Linux host via the bastion:**
 
 ```bash
+# NOTE: deployments/adds has no Linux bastion and therefore no bastion_public_ip
+# output — it exposes windows_bastion_public_ip only. There, reach Linux hosts
+# with `aws ssm start-session` instead of ProxyJump.
 BASTION=$(terraform output -raw bastion_public_ip)
 KEY=$(terraform output -raw private_key_path)
 # These maps are keyed by POSITION in the role list, not by distro or hostname:
@@ -759,9 +857,16 @@ ssh -i "$KEY" -o ProxyJump=ubuntu@"$BASTION" ubuntu@"$LINUX_IP"     # Ubuntu
 ```bash
 # In deployments/adds: 1=dc, 2=adc, 3=rodc, 4=client, 5=fileshare.
 WIN_IP=$(terraform output -json windows_private_ips | jq -r '."1"')
+
+# Where a LINUX bastion exists (web-app, custom, ring-fencing), tunnel through it:
 ssh -i "$KEY" -L 3389:"$WIN_IP":3389 ubuntu@"$BASTION"   # then RDP to localhost:3389
 
-# Or Session Manager port-forwarding (no bastion, no open ports):
+# deployments/adds sets enable_linux_bastion = false, so $BASTION does not exist
+# there. RDP straight to the Windows bastion instead, then hop internally:
+#   terraform output -raw windows_bastion_public_ip
+# …or use Session Manager below, which works in every deployment.
+
+# Session Manager port-forwarding (no bastion, no open ports):
 WIN_ID=$(terraform output -json windows_instance_ids | jq -r '."1"')
 aws ssm start-session --target "$WIN_ID" \
   --document-name AWS-StartPortForwardingSession \
@@ -790,15 +895,27 @@ Terraform now repairs this automatically: the keypair module runs
 (`icacls` on Windows, `chmod` on Linux/macOS). It runs on every `terraform apply`
 and re-runs whenever the key is regenerated.
 
-To fix an existing key immediately (same command Terraform runs), in **PowerShell**:
+To fix an existing key immediately, in **PowerShell** — this is the same identity
+expression the module uses:
 
 ```powershell
-icacls "<path>\<key_name>.pem" /inheritance:r /grant:r "$($env:USERNAME):(R)"
+$Me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+icacls "<path>\<key_name>.pem" /inheritance:r /grant:r "$($Me):(R)"
 ```
 
-`/inheritance:r` strips the inherited `Authenticated Users` access; `/grant:r`
-leaves read access for only the current user — which is exactly what OpenSSH
-requires. On Linux/macOS the equivalent is `chmod 600 <key_name>.pem`.
+Use `WindowsIdentity::GetCurrent().Name`, **not** `$env:USERNAME`. The former
+yields a fully-qualified `DOMAIN\user` or `MACHINE\user`; the bare name fails to
+resolve for some domain and Entra-joined accounts, and `icacls` then rejects the
+grant. `/inheritance:r` strips the inherited `Authenticated Users` access;
+`/grant:r` leaves read access for only you — which is what OpenSSH requires. On
+Linux/macOS the equivalent is `chmod 600 <key_name>.pem`.
+
+If `icacls` fails, the key is almost certainly on a filesystem with no NTFS ACLs —
+Google Drive, OneDrive, Dropbox, a network share or a FAT/exFAT volume. The module
+warns and exits 0 rather than failing the apply, because the estate is unaffected:
+the control node reads the key from Secrets Manager, not from this file. Only
+direct `ssh`/`scp` from your own machine breaks. The fix is to point
+`private_key_path` at a local disk and re-apply.
 
 ---
 
@@ -847,14 +964,14 @@ requires. On Linux/macOS the equivalent is `chmod 600 <key_name>.pem`.
 |---|---|---|---|
 | `bastion_instance_type` | string | `t3.micro` | Bastion size. |
 | `bastion_allowed_cidrs` | list(string) | — (**required**) | SSH source CIDRs (≥1); `0.0.0.0/0` allowed but discouraged. |
-| `amazon_linux_server_roles` | list(string) | `["db","web"]` | One entry per Amazon Linux server (**≥2**); lowercase role → `Role` tag → `role_<value>` group. |
-| `ubuntu_server_roles` | list(string) | `["db","web"]` | One entry per Ubuntu server (**≥2**); lowercase role → `Role` tag / group. Allowed: `db`, `web`, `middleware`, `fileshare`, `client`. **Append only** — the index is the `for_each` key and the AZ selector. |
-| `windows_server_roles` | list(string) | `["dc","web"]` | One entry per Windows server; first entry must be `dc`. Allowed: `dc`, `adc` (additional writable DC), `rodc`, `fileshare`, `web`, `client`. `dc`/`adc`/`rodc` also get `Domain_Controller=Enabled`. |
+| `amazon_linux_server_roles` | list(string) | `["db","web"]` | One entry per Amazon Linux server (**0–10**); lowercase role → `Role` tag → `role_<value>` group. |
+| `ubuntu_server_roles` | list(string) | `["db","web"]` | One entry per Ubuntu server (**0–10**); lowercase role → `Role` tag / group. Allowed: `db`, `web`, `middleware`, `fileshare`, `client`. **Append only** — the index is the `for_each` key and the AZ selector. |
+| `windows_server_roles` | list(string) | `["dc","web"]` *(root default; the estate module itself defaults to `[]`)* | One entry per Windows server (**0–10**); if non-empty the first entry must be `dc`. Allowed: `dc`, `adc` (additional writable DC), `rodc`, `fileshare`, `web`, `client`. `dc`/`adc`/`rodc` also get `Domain_Controller=Enabled`. |
 | `amazon_linux_instance_type` | string | `t3.medium` | Size for all Amazon Linux servers. There is **no** single `linux_instance_type`; each family is sized separately. |
 | `ubuntu_instance_type` | string | `t3.medium` | Size for all Ubuntu servers. |
 | `sles_instance_type` | string | `t3.medium` | Size for all SLES servers (both the 15 and 16 pools). |
 | `rhel_instance_type` | string | `t3.medium` | Size for all RHEL servers (all three pools). |
-| `windows_instance_type` | string | `t3.large` | Size for all Windows servers. |
+| `windows_instance_type` | string | `t3.medium` | Size for all Windows servers. `t3.medium` is the practical floor for Windows Server 2022 — smaller types boot but WinRM and the AD roles are painfully slow. |
 | `amazon_linux_ami_ssm_parameter` | string | AL2023 SSM param | Amazon Linux AMI source. |
 | `ubuntu_ami_ssm_parameter` | string | Ubuntu 24.04 SSM param | Ubuntu AMI source. |
 | `windows_ami_ssm_parameter` | string | Windows 2022 SSM param | Windows AMI source. |
@@ -868,14 +985,16 @@ requires. On Linux/macOS the equivalent is `chmod 600 <key_name>.pem`.
 | `artifact_bucket` | string | `""` | Optional S3 artifact bucket (scoped read). |
 | `enable_ansible_control` | bool | `true` | Create control node, secrets, push paths. |
 | `ansible_control_instance_type` | string | `t3.medium` | Control node size. |
-| `ansible_repo_volume_size` | number | `20` | Repo EBS volume size (GiB). |
+| `ansible_control_root_volume_size` | number | `30` | Control node **root** volume (GiB). `/opt/control-repo` lives here. Renamed 2026-10-15 from `ansible_repo_volume_size`. |
 | `control_repo_url` | string | `…/ZMS-AWS-Ansible-2.git` | Git URL the control node clones for its Ansible config (empty skips it). |
-| `control_repo_branch` | string | `main` | `ansible-pull` branch. |
-| `reconverge_minutes` | number | `15` | `ansible-pull` interval (when URL set). |
+| `control_repo_branch` | string | `main` | Branch the control repo is cloned at and `reset --hard` to on every bootstrap run. |
+| `reconverge_minutes` | number | `15` | Self-converge interval (minutes) for the control repo's own automation. Not `ansible-pull` — the node pushes. |
 | `populate_ansible_secret` | bool | `true` | Write the consolidated secret JSON (SSH key + WinRM account) from Terraform. |
 
-Each `*_server_roles` list has one entry per server, up to 10; an empty list is
-allowed only when the matching `enable_*_compute` toggle is `false`. With `N`
+Each `*_server_roles` list has one entry per server, **0 to 10**. An empty list is
+accepted whether or not the matching `enable_*_compute` toggle is `false` — the
+validation only checks the upper bound, and the toggle wording lives in the
+`error_message`, not the condition. With `N`
 entries and `A` AZs, server `i` (0-indexed) is placed in AZ `i % A`. Assign roles
 from the canonical sets — Linux `db`, `web`, `middleware`, `fileshare`, `client`;
 Windows `dc`, `adc`, `rodc`, `fileshare`, `web`, `client` — so the `role_<value>`
@@ -893,14 +1012,33 @@ groups match the control-repo playbooks.
 
 **DNS** — `private_zone_id`, `private_record_fqdns`.
 
-**Hosts** (public **and** private IPs) — `bastion_public_ip`, `bastion_public_dns`,
-`bastion_private_ip`, `linux_instance_ids`, `linux_private_ips`, `linux_public_ips`,
-`windows_instance_ids`, `windows_private_ips`, `windows_public_ips`,
-`all_host_private_ips`, `all_host_public_ips`. (Workloads are private, so their
-public-IP maps are empty — only the bastion has a public IP.) The per-family maps
-are keyed by list position: `amazon-1`, `ubuntu-1`, `sles15-1`, `rhel9-1`, and
-bare `1`/`2`/`3` for Windows. `all_host_private_ips` re-keys those as `win-1`,
-`amazon-1`, … alongside `bastion`, `winbastion` and the control node.
+**Hosts** — `bastion_public_ip`, `bastion_public_dns`, `bastion_private_ip`,
+`windows_bastion_public_ip`, `windows_bastion_private_ip`, then **one pair per
+distro family**: `amazon_linux_instance_ids` / `amazon_linux_private_ips`,
+`ubuntu_instance_ids` / `ubuntu_private_ips`, `sles_instance_ids` /
+`sles_private_ips`, `rhel_instance_ids` / `rhel_private_ips`,
+`windows_instance_ids` / `windows_private_ips` / `windows_public_ips`. Plus the
+two roll-ups `all_host_private_ips` and `all_host_public_ips`, the AMI-resolution
+outputs `sles_ami_ids` and `rhel_ami_ids`, and one merged convenience map,
+`linux_private_ips`.
+
+There is **no** `linux_instance_ids` and **no** `linux_public_ips` — `linux_private_ips`
+is the only `linux_*` output, and it is a merge of the four families rather than a
+module of its own. Workloads are private, so `windows_public_ips` and
+`all_host_public_ips` come back empty except for the bastions.
+
+Key shapes differ by family, which is what makes `jq` on these maps fiddly:
+
+| Output | Key shape | Example |
+| --- | --- | --- |
+| `amazon_linux_private_ips`, `ubuntu_private_ips` | bare position | `"1"`, `"2"` |
+| `sles_private_ips`, `rhel_private_ips` | `<pool>-<position>` | `"sles15-1"`, `"rhel9-1"` |
+| `windows_private_ips` | bare position | `"1"`, `"5"` |
+| `linux_private_ips` (merged) | `<family>-<position>` | `"amazon-1"`, `"ubuntu-1"`, `"sles15-1"`, `"rhel9-1"` |
+| `all_host_private_ips` | named | `bastion`, `winbastion`, `ansible-control`, `amazon-1`, `ubuntu-1`, `rhel9-1`, `win-1` |
+
+Note the Windows asymmetry: `windows_private_ips` keys on a bare `"1"`, but the
+same host appears in `all_host_private_ips` as `win-1`.
 
 `deployments/adds` adds one output of its own, `windows_fileshare_unc` — the
 `\\<ip>\data` path of the share `windows-share.yml` publishes on Windows instance
@@ -911,7 +1049,7 @@ bare `1`/`2`/`3` for Windows. `all_host_private_ips` re-keys those as `win-1`,
 `ansible_secret_name`.
 
 **Other** — `key_pair_name`, `private_key_path` (`sensitive`), `instance_profile_arn`,
-`stack_suffix`.
+`stack_suffix`, `connection_details_file`.
 
 ---
 
@@ -929,13 +1067,21 @@ A condensed view of each module's variables (root passes these via the wiring in
 - **keypair** — `name_prefix`, `suffix`, `key_name`, `tags`, `algorithm`, `rsa_bits`,
   `private_key_path`, `store_in_ssm`.
 - **deployment** — `name_prefix`, `suffix`, `tags`, `artifact_bucket`.
-- **secrets** — `name_prefix`, `suffix`, `tags`, `ssh_private_key`, `winrm_username`,
-  `winrm_password`, `set_secret`, `recovery_window_in_days`.
-- **ansible-control** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
-  `subnet_id`, `bastion_security_group_id`, `key_name`, `ami_ssm_parameter`,
-  `instance_type`, `root_volume_size`, `repo_volume_size`, `kms_key_id`, `aws_region`,
-  `attach_secrets_policy`, `secret_arn`, `secret_name`, `control_repo_url`,
-  `control_repo_branch`, `reconverge_minutes`.
+- **secrets** — all 14: `name_prefix`, `suffix`, `tags`, `ssh_private_key`,
+  `winrm_username`, `winrm_password`, `dsrm_password`, `domain_join_username`,
+  `domain_join_password`, `mysql_root_password`, `servicedesk_db_password`,
+  `samba_password`, `set_secret`, `recovery_window_in_days`. `estate` passes 13 of
+  them; `recovery_window_in_days` is left at the module default.
+- **ansible-control** — all 19: `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
+  `subnet_id`, `key_name`, `ami_ssm_parameter`, `instance_type`, `root_volume_size`,
+  `kms_key_id`, `attach_secrets_policy`, `aws_region`,
+  `secret_arn`, `secret_name`, `estate_tag`, `control_repo_url`,
+  `control_repo_branch`, `reconverge_minutes`. `attach_secrets_policy` defaults to
+  `false` in the module so a standalone control node with no `secret_arn` still
+  applies; both estate modules pass `true` explicitly. No `bastion_security_group_id` —
+  it ingresses on `vpc_cidr` like everything else. `estate_tag` is the important
+  one: it becomes `ANSIBLE_ESTATE` in `/etc/ansible/estate.env` and is what stops
+  this control node discovering another deployment's instances.
 - **bastion** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`, `subnet_id`,
   `key_name`, `ami_ssm_parameter`, `instance_type`, `root_volume_size`, `kms_key_id`,
   `iam_instance_profile`, `bastion_allowed_cidrs`, `associate_eip`.
@@ -943,8 +1089,10 @@ A condensed view of each module's variables (root passes these via the wiring in
   `subnet_ids`, `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
   `root_volume_size`, `amazon_linux_server_roles`, `ami_ssm_parameter`.
 - **compute-ubuntu** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
-  `subnet_ids`, `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
-  `root_volume_size`, `ubuntu_server_roles`, `ami_ssm_parameter`.
+  `trusted_cidrs`, `name_by_role`, `subnet_ids`, `key_name`, `iam_instance_profile`,
+  `kms_key_id`, `instance_type`, `root_volume_size`, `ubuntu_server_roles`,
+  `ami_ssm_parameter`. `trusted_cidrs` is unique to this module — no other compute
+  family accepts extra source ranges.
 - **compute-sles** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
   `subnet_ids`, `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
   `root_volume_size`, `sles15_server_roles`, `sles16_server_roles`,
@@ -956,12 +1104,14 @@ A condensed view of each module's variables (root passes these via the wiring in
   `rhel10_server_roles`, `rhel_ami_owners`, `rhel{8,9,10}_ami_name_filter`,
   `rhel{8,9,10}_ami_id`.
 - **compute-windows** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
-  `subnet_ids`, `iam_instance_profile`, `bastion_security_group_id`,
-  `control_security_group_id`, `kms_key_id`, `instance_type`, `root_volume_size`,
-  `windows_server_roles`, `windows_ami_ssm_parameter`, `windows_admin_username`,
-  `windows_admin_password`.
-- **dns** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `zone_name`, `instance_records`,
-  `record_ttl`.
+  `subnet_ids`, `iam_instance_profile`, `kms_key_id`, `windows_admin_username`,
+  `windows_admin_password`, `instance_type`, `root_volume_size`,
+  `windows_server_roles`, `windows_ami_ssm_parameter`. It takes **no**
+  `bastion_security_group_id` or `control_security_group_id` — like every other
+  compute module it scopes ingress by `vpc_cidr` alone.
+- **dns** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `zone_name`, `force_destroy`,
+  `instance_records`, `record_ttl`. `force_destroy` is surfaced at the root as
+  `private_dns_force_destroy`.
 
 ---
 
@@ -1058,9 +1208,12 @@ Notes:
   `provider_installation { filesystem_mirror { … } }`) is reachable.
 - The module dependency graph is acyclic: `random_string` and `naming` feed `network`,
   `keypair`, and `deployment`; `keypair` → `secrets`; `network`/`bastion`/`secrets` →
-  `ansible-control`; `ansible-control` → `compute-*`; everything → `dns`. The provider's
-  `default_tags` references only the resourceless `naming` module, so there is no
-  provider-on-resource dependency.
+  `ansible-control`; `network`/`keypair`/`deployment` → `compute-*`; the compute
+  modules and both bastions → `dns`. Note that `compute-*` does **not** depend on
+  `ansible-control` — it used to, when the control node's SG was referenced in
+  workload ingress rules, but those rules no longer exist, so the control node and
+  the workloads are built in parallel. The provider's `default_tags` references only
+  the resourceless `naming` module, so there is no provider-on-resource dependency.
 
 ---
 
@@ -1077,21 +1230,24 @@ Notes:
 | Ansible converging the wrong estate's hosts | Two deployments share an account+region and the control node predates the `ANSIBLE_ESTATE` filter. Give each deployment a distinct `environment` and rebuild the control node — see [Running more than one deployment](#running-more-than-one-deployment). |
 | Second DC built its own forest | It was tagged `Role=dc`. Use `"adc"` for an additional writable DC — see [Compute](#compute--linux--windows). |
 | `random_suffix_length` error | Must be between 5 and 7. |
-```
 
 ---
 
 ## Running more than one deployment
 
-The three deployments are independent stacks — separate state, separate VPC,
+The four deployments are independent stacks — separate state, separate VPC,
 separate key pair, separate Secrets Manager secret, separate Ansible control
 node. Two things need attention if you run more than one at the same time.
 
 ### 1. Give each one a distinct `environment`
 
 `environment` is the second segment of every resource name **and** the value of
-the `Environment` tag. The defaults already differ (`adds`, `webapp`, `dev`), so
-just do not set them all to the same string.
+the `Environment` tag. The four defaults already differ — `adds`, `webapp`, `dev`
+and `ringfence` — so just do not set them all to the same string.
+
+In `multi-environment-ring-fencing`, note that `environment` is the *estate's*
+identity, not one of its PROD/UAT/DEV rings; the rings are set in `environments`
+and carry an `AppEnv` tag instead.
 
 That tag is what keeps the Ansible control nodes apart. The dynamic inventory
 (`control-repo/inventory/aws_ec2.yml`) filters on it:

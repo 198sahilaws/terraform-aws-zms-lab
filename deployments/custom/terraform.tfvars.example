@@ -409,7 +409,7 @@ windows_admin_password = "ChangeMe-Str0ng!Passw0rd"
 ###############################################################################
 
 enable_ansible_control   = true
-ansible_repo_volume_size = 20 # GiB, persistent /srv/repos volume
+ansible_control_root_volume_size = 30 # GiB, root volume; /opt/control-repo lives here
 
 # Git repo the control node clones and converges from.
 control_repo_url    = "https://github.com/198sahilaws/ZMS-AWS-Ansible-2.git"

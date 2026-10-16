@@ -11,11 +11,6 @@ data "aws_ssm_parameter" "ami" {
   name = var.ami_ssm_parameter
 }
 
-# AZ of the chosen subnet, so the repo volume is created alongside the instance.
-data "aws_subnet" "selected" {
-  id = var.subnet_id
-}
-
 #############################
 # Security group (private; admin SSH from the bastion only)
 #############################
@@ -90,9 +85,20 @@ resource "aws_iam_role_policy" "inventory" {
 }
 
 # Scoped read of exactly the secrets the control node needs.
-# Gated on the (plan-known) `attach_secrets_policy` flag — the secret ARNs are
-# resolved from the secrets module and are unknown until apply, so they cannot
-# drive `count`.
+#
+# Gated on the (plan-known) `attach_secrets_policy` flag — the secret ARN is
+# resolved from the secrets module and is unknown until apply, so it cannot
+# drive `count`. That is also why the flag DEFAULTS TO FALSE: an IAM statement
+# whose `resources` list is empty is rejected at apply with
+#   MalformedPolicyDocument: Policy statement must contain resources
+# and `compact([""])` is exactly that. With the flag defaulting to true and
+# `secret_arn` defaulting to "", the one path that broke was standalone use
+# with no secret — precisely backwards from what the variable promised. Both
+# estate modules now opt in explicitly, because both always pass a real ARN.
+#
+# The precondition catches the remaining combination (flag true, ARN empty).
+# It is evaluated at apply, which is the earliest the ARN is known, and turns
+# an opaque AWS API error into a sentence that says what to do about it.
 data "aws_iam_policy_document" "secrets" {
   count = var.attach_secrets_policy ? 1 : 0
 
@@ -108,6 +114,13 @@ resource "aws_iam_role_policy" "secrets" {
   name   = "${var.name_prefix}-secrets-read${local.sfx}"
   role   = aws_iam_role.control.id
   policy = data.aws_iam_policy_document.secrets[0].json
+
+  lifecycle {
+    precondition {
+      condition     = length(local.readable_secret_arns) > 0
+      error_message = "attach_secrets_policy is true but secret_arn is empty, which would render an IAM statement with no resources (MalformedPolicyDocument). Either pass a secret ARN or set attach_secrets_policy = false."
+    }
+  }
 }
 
 # Session Manager access (the control node is private; reach it without SSH).
@@ -124,7 +137,7 @@ resource "aws_iam_instance_profile" "control" {
 }
 
 #############################
-# Control node instance + persistent repo volume
+# Control node instance (single root volume — see the note below the resource)
 #############################
 
 resource "aws_instance" "control" {
@@ -172,20 +185,29 @@ resource "aws_instance" "control" {
     Name = "${var.name_prefix}-ansible-control${local.sfx}"
     Role = "ansible-control"
   })
+
+  lifecycle {
+    # `ami` is sourced from an SSM public parameter, which is re-read on every
+    # plan and is ForceNew. Without this, the day AWS republishes the "latest"
+    # parameter an unrelated `terraform apply` proposes destroying and
+    # rebuilding this node. Picking up a newer AMI is now opt-in:
+    #   terraform apply -replace='module.estate.module.ansible_control[0].aws_instance.control'
+    ignore_changes = [ami]
+  }
 }
 
-resource "aws_ebs_volume" "repos" {
-  availability_zone = data.aws_subnet.selected.availability_zone
-  size              = var.repo_volume_size
-  type              = "gp3"
-  encrypted         = true
-  kms_key_id        = var.kms_key_id
-
-  tags = merge(var.tags, { Name = "${var.name_prefix}-ansible-repos${local.sfx}" })
-}
-
-resource "aws_volume_attachment" "repos" {
-  device_name = "/dev/sdf" # Nitro surfaces this as /dev/nvme1n1
-  volume_id   = aws_ebs_volume.repos.id
-  instance_id = aws_instance.control.id
-}
+# REMOVED 2026-10-15: `aws_ebs_volume.repos` + `aws_volume_attachment.repos`.
+#
+# The volume was created, attached at /dev/sdf, and then never formatted or
+# mounted — cloud-init.yaml contained no mkfs, no disk_setup and no mounts —
+# so it cost money and held nothing, while four variable descriptions and the
+# README claimed the control repo lived on it at /srv/repos. It never did.
+# CONTROL_REPO_DIR has always been /opt/control-repo on the root volume.
+#
+# Deleted rather than mounted because there is nothing here worth persisting:
+# /opt/control-repo is a plain `git clone` of the Ansible repo and the SSH key
+# comes from Secrets Manager, which is the same reasoning that makes
+# `user_data_replace_on_change = true` safe above.
+#
+# Applying this destroys the existing volume. It has no filesystem, so there
+# is no data to evacuate first.

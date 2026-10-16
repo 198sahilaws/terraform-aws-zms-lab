@@ -108,7 +108,7 @@ module "estate" {
   artifact_bucket                = var.artifact_bucket
   enable_ansible_control         = var.enable_ansible_control
   ansible_control_instance_type  = var.ansible_control_instance_type
-  ansible_repo_volume_size       = var.ansible_repo_volume_size
+  ansible_control_root_volume_size = var.ansible_control_root_volume_size
   control_repo_url               = var.control_repo_url
   control_repo_branch            = var.control_repo_branch
   reconverge_minutes             = var.reconverge_minutes

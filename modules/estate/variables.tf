@@ -532,10 +532,14 @@ variable "ansible_control_instance_type" {
   default     = "t3.medium"
 }
 
-variable "ansible_repo_volume_size" {
-  description = "Size in GiB of the control node's persistent repo EBS volume (mounted at /srv/repos)."
+# RENAMED 2026-10-15 from `ansible_repo_volume_size`, which sized a separate
+# EBS volume that was attached at /dev/sdf and never formatted or mounted. The
+# control repo has always lived on the ROOT volume at /opt/control-repo, so
+# this now sizes the thing it actually needs to size.
+variable "ansible_control_root_volume_size" {
+  description = "Size in GiB of the control node's root EBS volume. This is where /opt/control-repo lives."
   type        = number
-  default     = 20
+  default     = 30
 }
 
 variable "control_repo_url" {
@@ -545,13 +549,13 @@ variable "control_repo_url" {
 }
 
 variable "control_repo_branch" {
-  description = "Branch/checkout for ansible-pull."
+  description = "Branch the control repo is cloned at and reset --hard to on every bootstrap run."
   type        = string
   default     = "main"
 }
 
 variable "reconverge_minutes" {
-  description = "ansible-pull reconverge interval in minutes (used only when control_repo_url is set)."
+  description = "Self-converge interval in minutes, injected into the control node for the control repo's own reconverge automation. Not ansible-pull: the control node PUSHES to the estate."
   type        = number
   default     = 15
 }

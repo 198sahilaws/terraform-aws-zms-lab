@@ -81,6 +81,12 @@ resource "aws_instance" "amazonlinux" {
       - systemctl enable --now amazon-ssm-agent || true
   EOT
 
+  # cloud-init only executes user-data on FIRST boot. Without this flag, editing
+  # the block above updates the user_data attribute in place and the running
+  # host never re-runs it — the apply looks clean and changes nothing on the box.
+  # Replacement is safe: these are stateless lab workloads that Ansible rebuilds.
+  user_data_replace_on_change = true
+
   # OS=linux puts these hosts in os_linux (SSH + become settings).
   # Distro=amazon selects inventory/group_vars/distro_amazon.yml (login user
   # ec2-user, dnf package handling). Role drives which playbooks target the host.
@@ -90,4 +96,13 @@ resource "aws_instance" "amazonlinux" {
     Distro = "amazon"
     Role   = each.value.role
   })
+
+  lifecycle {
+    # `ami` comes from an SSM public parameter that is re-read on every plan and
+    # is ForceNew. Without this, the day AWS republishes "latest" an otherwise
+    # unrelated apply proposes destroying and rebuilding every host in this
+    # module. Re-imaging is now deliberate:
+    #   terraform apply -replace='module.estate.module.amazonlinux[0].aws_instance.amazonlinux["app1"]'
+    ignore_changes = [ami]
+  }
 }

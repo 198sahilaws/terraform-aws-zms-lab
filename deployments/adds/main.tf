@@ -104,11 +104,11 @@ module "estate" {
   # DC itself, because AmazonProvidedDNS has no _ldap._tcp.dc._msdcs SRV records.
   private_dns_zone_name = var.private_dns_zone_name
 
-  windows_instance_type         = var.windows_instance_type
-  windows_bastion_instance_type = var.windows_bastion_instance_type
-  ansible_control_instance_type = var.ansible_control_instance_type
-  ansible_repo_volume_size      = var.ansible_repo_volume_size
-  windows_ami_ssm_parameter     = var.windows_ami_ssm_parameter
+  windows_instance_type            = var.windows_instance_type
+  windows_bastion_instance_type    = var.windows_bastion_instance_type
+  ansible_control_instance_type    = var.ansible_control_instance_type
+  ansible_control_root_volume_size = var.ansible_control_root_volume_size
+  windows_ami_ssm_parameter        = var.windows_ami_ssm_parameter
 
   create_kms_key   = var.create_kms_key
   kms_key_id       = var.kms_key_id
