@@ -881,8 +881,10 @@ layout as the Azure lab.
 
 `domain_join_username` / `domain_join_password` are **optional**: left empty, the
 AD plays join and promote with the Windows admin account, which the forest root DC
-carries into the domain and makes a Domain Admin. Set them only for a different
-account. `terraform plan` warns (check `domain_join_matches_admin_password`) when
+carries into the domain and makes a Domain Admin. Name a different account in
+this forest (for example `zsroot`) and `windows-adds.yml` creates it with
+`domain_join_password`, as a Domain Admin and Enterprise Admin; an account of
+another domain must already exist there. `terraform plan` warns (check `domain_join_matches_admin_password`) when
 `domain_join_username` names the admin account but `domain_join_password` differs
 from `windows_admin_password` -- that combination makes every join fail. The secret **name** is fed to the control node at
 deploy time via the injected `ANSIBLE_SECRET_NAME`. `populate_ansible_secret` (default
