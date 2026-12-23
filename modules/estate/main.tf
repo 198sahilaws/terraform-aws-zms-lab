@@ -531,3 +531,28 @@ resource "local_file" "connection_details" {
     windows_bastion_ip = var.enable_windows_bastion ? module.bastion_windows[0].public_ip : ""
   })
 }
+
+# ---------------------------------------------------------------------------
+# Plan-time guardrails (warnings: a check block never blocks an apply).
+# ---------------------------------------------------------------------------
+
+# Promoting the forest root turns the local Windows admin account into a domain
+# account that keeps windows_admin_password, and windows-adds.yml makes it a
+# Domain Admin. If domain_join_username names that same account (ALCOR\zmsadmin,
+# zmsadmin@alcor.co.in or plain zmsadmin) with a DIFFERENT password, every domain
+# join and ADC/RODC promotion is refused -- after five one-minute retries, and
+# reported as a failed join rather than a wrong password. The Ansible plays run
+# the same test at run time (playbooks/tasks/domain-join-credentials.yml).
+# Same check as the Azure lab's estate module. Here windows_admin_username is
+# marked sensitive, and Terraform withholds a check message that contains a
+# sensitive value, so the (non-secret) user name is unwrapped for the message.
+check "domain_join_matches_admin_password" {
+  assert {
+    condition = !(
+      var.domain_join_username != "" &&
+      lower(replace(replace(var.domain_join_username, "/^.*\\\\/", ""), "/@.*$/", "")) == lower(var.windows_admin_username) &&
+      var.domain_join_password != var.windows_admin_password
+    )
+    error_message = "domain_join_username names the Windows admin account (${nonsensitive(var.windows_admin_username)}), but domain_join_password differs from windows_admin_password. The forest root DC carries that account into the domain with windows_admin_password, so domain joins and ADC/RODC promotion will be refused. Leave domain_join_username and domain_join_password empty to use the admin account, set domain_join_password to windows_admin_password, or name a different domain account."
+  }
+}

@@ -585,7 +585,7 @@ variable "dsrm_password" {
 }
 
 variable "domain_join_username" {
-  description = "Domain-join account, e.g. ALCOR\\joinadmin (consolidated secret key 'domain_join_username')."
+  description = "Domain-join account, e.g. ALCOR\\joinadmin (consolidated secret key 'domain_join_username'). Empty (default) makes the Ansible AD plays use the Windows admin account, which the forest root makes a Domain Admin; set it and domain_join_password only to use a different account."
   type        = string
   sensitive   = true
   default     = ""

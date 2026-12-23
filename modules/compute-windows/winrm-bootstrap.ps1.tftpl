@@ -1,0 +1,79 @@
+<powershell>
+Start-Transcript -Path "C:\Windows\Temp\winrm-bootstrap.log" -Append
+$ErrorActionPreference = "Continue"
+
+# --- 1. Local admin account used by Ansible over WinRM (FIRST: most critical) --
+# Single-quoted PowerShell literals so passwords containing $ ` or " are safe;
+# a single quote in the value is doubled, which is how such a literal escapes it.
+$User = '${replace(admin_username, "'", "''")}'
+$Pass = ConvertTo-SecureString '${replace(admin_password, "'", "''")}' -AsPlainText -Force
+try {
+  if (Get-LocalUser -Name $User -ErrorAction SilentlyContinue) {
+    Write-Output "Account $User exists - resetting password"
+    Set-LocalUser -Name $User -Password $Pass -PasswordNeverExpires $true
+  } else {
+    Write-Output "Creating account $User"
+    New-LocalUser -Name $User -Password $Pass -PasswordNeverExpires -AccountNeverExpires
+  }
+  Enable-LocalUser -Name $User
+  # Always (re)assert Administrators membership - previously this ran only on
+  # the create path, so an existing-but-non-admin account stayed unusable.
+  if (-not (Get-LocalGroupMember -Group 'Administrators' -Member $User -ErrorAction SilentlyContinue)) {
+    Add-LocalGroupMember -Group 'Administrators' -Member $User
+  }
+  Write-Output "Local admin account ready: $User"
+} catch {
+  Write-Output "ERROR configuring local admin account: $($_.Exception.Message)"
+}
+
+# Local (non-domain) accounts are blocked from remote admin by UAC token
+# filtering; this is required for WinRM/NTLM administration to work.
+try {
+  New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' `
+    -Name 'LocalAccountTokenFilterPolicy' -Value 1 -PropertyType DWord -Force | Out-Null
+} catch { Write-Output "ERROR setting LocalAccountTokenFilterPolicy: $($_.Exception.Message)" }
+
+# --- 2. SSM agent (Session Manager access; non-fatal) ------------------------
+try {
+  Set-Service -Name AmazonSSMAgent -StartupType Automatic
+  Start-Service AmazonSSMAgent
+} catch { Write-Output "ERROR starting SSM agent: $($_.Exception.Message)" }
+
+# --- 3. WinRM over HTTPS (5986) for Ansible ---------------------------------
+# -SkipNetworkProfileCheck is required because EC2's NIC starts on the "Public"
+# profile, which otherwise blocks WinRM setup.
+try {
+  Enable-PSRemoting -Force -SkipNetworkProfileCheck
+  Set-Service -Name WinRM -StartupType Automatic
+} catch { Write-Output "ERROR enabling PSRemoting: $($_.Exception.Message)" }
+
+try {
+  $cert = New-SelfSignedCertificate -DnsName $env:COMPUTERNAME -CertStoreLocation Cert:\LocalMachine\My
+  Get-ChildItem WSMan:\localhost\Listener | Where-Object { $_.Keys -contains "Transport=HTTPS" } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -Path WSMan:\localhost\Listener -Transport HTTPS -Address * -CertificateThumbPrint $cert.Thumbprint -Force
+} catch { Write-Output "ERROR creating HTTPS listener: $($_.Exception.Message)" }
+
+# Require encryption; keep Negotiate/NTLM enabled (Ansible's ntlm transport).
+try {
+  Set-Item -Path WSMan:\localhost\Service\Auth\Negotiate -Value $true
+  Set-Item -Path WSMan:\localhost\Service\AllowUnencrypted -Value $false
+  Set-Item -Path WSMan:\localhost\Shell\MaxMemoryPerShellMB -Value 2048
+} catch { Write-Output "ERROR setting WSMan options: $($_.Exception.Message)" }
+
+# Allow 5986 inbound at the OS firewall (the security group limits the source).
+try {
+  New-NetFirewallRule -DisplayName "WinRM HTTPS 5986" -Direction Inbound -LocalPort 5986 -Protocol TCP -Action Allow -ErrorAction SilentlyContinue
+} catch { Write-Output "ERROR adding firewall rule: $($_.Exception.Message)" }
+
+try { Restart-Service WinRM } catch { Write-Output "ERROR restarting WinRM: $($_.Exception.Message)" }
+
+# --- 4. Self-verification: prove the account exists and is an administrator ---
+Write-Output "=== BOOTSTRAP VERIFICATION ==="
+Get-LocalUser -Name $User | Format-List Name,Enabled,PasswordExpires
+Get-LocalGroupMember -Group 'Administrators' | Format-Table Name
+Get-ChildItem WSMan:\localhost\Listener | ForEach-Object { $_.Keys }
+Write-Output "=== END VERIFICATION ==="
+
+Stop-Transcript
+</powershell>
+<persist>false</persist>

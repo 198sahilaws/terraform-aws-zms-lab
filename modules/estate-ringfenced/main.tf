@@ -183,8 +183,8 @@ module "ansible_control" {
 
   depends_on = [module.secrets]
 
-  name_prefix         = var.base_name
-  suffix              = local.stack_suffix
+  name_prefix = var.base_name
+  suffix      = local.stack_suffix
   # AppEnv=shared, as in the Azure lab: the control node belongs to no ring.
   # It joins appenv_shared, which no Service Desk play targets.
   tags                = merge(var.tags, { AppEnv = "shared" })

@@ -77,6 +77,8 @@ one `/20` per ring instead of four tier-per-AZ subnets.
 cd examples/web-app
 cp terraform.tfvars.example terraform.tfvars
 $EDITOR terraform.tfvars          # at minimum: bastion_allowed_cidrs
+cp secrets.auto.tfvars.example secrets.auto.tfvars
+$EDITOR secrets.auto.tfvars       # the passwords it lists
 terraform init && terraform apply
 ```
 
@@ -234,7 +236,10 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
 │       ├── outputs.tf          #   passthrough of the estate outputs
 │       ├── providers.tf        #   AWS provider + default_tags
 │       ├── versions.tf         #   required_version, providers, local backend
-│       └── terraform.tfvars.example
+│       ├── terraform.tfvars.example     # shape, sizes, CIDRs -- no passwords
+│       └── secrets.auto.tfvars.example  # the passwords (copy to secrets.auto.tfvars)
+├── scripts/
+│   └── verify-control-node.sh  # control-node gate, sent via SSM (output verify_control_node)
 ├── control-repo/               # SEPARATE git repo (ZMS-AWS-Ansible-2), gitignored here
 ├── README.md
 └── modules/
@@ -331,19 +336,23 @@ Choose a deployment and run Terraform **from that directory**.
 # An Active Directory forest (2 writable DCs + RODC + client + file server)
 cd examples/adds
 cp terraform.tfvars.example terraform.tfvars
+cp secrets.auto.tfvars.example secrets.auto.tfvars
 # Minimum edits:
-#   bastion_allowed_cidrs  = ["YOUR.ADMIN.IP/32"]
-#   windows_admin_password / dsrm_password   (or export TF_VAR_*)
+#   terraform.tfvars:     bastion_allowed_cidrs  = ["YOUR.ADMIN.IP/32"]
+#   secrets.auto.tfvars:  windows_admin_password, dsrm_password   (or export TF_VAR_*)
 
 # ...or a three-tier Ubuntu stack
 cd examples/web-app
 cp terraform.tfvars.example terraform.tfvars
-# Minimum edit:
-#   bastion_allowed_cidrs  = ["YOUR.ADMIN.IP/32"]
+cp secrets.auto.tfvars.example secrets.auto.tfvars
+# Minimum edits:
+#   terraform.tfvars:     bastion_allowed_cidrs  = ["YOUR.ADMIN.IP/32"]
+#   secrets.auto.tfvars:  mysql_root_password, servicedesk_db_password
 
 # ...or full control
 cd examples/custom
 cp terraform.tfvars.example terraform.tfvars
+cp secrets.auto.tfvars.example secrets.auto.tfvars   # windows_admin_password is always required
 # The shape it ships with is a cheap smoke test and runs NEITHER demo app.
 # Section 6b of that file has ready-made role lists for both — uncomment one.
 
@@ -482,6 +491,12 @@ Four tiers, one subnet per AZ (two AZs by default). CIDRs derive from `vpc_cidr`
 | Private app | `private_app_subnet_cidrs` | one per AZ | `i+10` | `10.0.10.0/24`, `10.0.11.0/24` | none | NAT |
 | Private EKS | `private_eks_subnet_cidrs` | one per AZ | `i+20` | `10.0.20.0/24`, `10.0.21.0/24` | none | NAT |
 | Management | `management_subnet_cidrs` | **single (first AZ)** | `i+30` | `10.0.30.0/24` | none | NAT |
+
+`terraform plan` fails before anything is created if a pinned CIDR lies outside
+`vpc_cidr` or overlaps another subnet (preconditions on the VPC, naming both
+subnets); `modules/network-ringfence` runs the same checks over the shared
+subnets and every ring's subnets, which catches a ring `cidr` that collides with
+the shared block or another ring.
 
 The EKS subnets carry `kubernetes.io/role/internal-elb = 1` (and the public subnets
 `kubernetes.io/role/elb = 1`) for future cluster use. The **management** subnet is a
@@ -691,8 +706,23 @@ Ansible credentials:
 **Every Ansible playbook reads this one secret** (via `ansible_credentials.<key>`) — no
 per-playbook secret IDs. `ssh_private_key` is mirrored from the generated key pair and
 the WinRM fields from `windows_admin_username`/`windows_admin_password`; the rest are
-driven by `terraform.tfvars` (`dsrm_password`, `domain_join_username`,
-`domain_join_password`, `mysql_root_password`) and default to empty. The secret **name** is fed to the control node at
+driven by `secrets.auto.tfvars` (`dsrm_password`, `domain_join_username`,
+`domain_join_password`, `mysql_root_password`, `servicedesk_db_password`,
+`samba_password`) and default to empty.
+
+**Passwords live in `secrets.auto.tfvars`, not `terraform.tfvars`.** Each example
+ships a `secrets.auto.tfvars.example` that lists only the passwords that deployment
+uses and what each is for; copy it to `secrets.auto.tfvars` (git-ignored, loaded
+automatically as `*.auto.tfvars`) or export `TF_VAR_<name>` instead. That keeps
+`terraform.tfvars` free of secrets, so it can be shared or diffed safely. Same
+layout as the Azure lab.
+
+`domain_join_username` / `domain_join_password` are **optional**: left empty, the
+AD plays join and promote with the Windows admin account, which the forest root DC
+carries into the domain and makes a Domain Admin. Set them only for a different
+account. `terraform plan` warns (check `domain_join_matches_admin_password`) when
+`domain_join_username` names the admin account but `domain_join_password` differs
+from `windows_admin_password` -- that combination makes every join fail. The secret **name** is fed to the control node at
 deploy time via the injected `ANSIBLE_SECRET_NAME`. `populate_ansible_secret` (default
 `true`) writes the value; set it `false` to create an empty container and set the JSON
 out of band. `recovery_window_in_days` (default 7) controls delete behaviour.
@@ -752,10 +782,27 @@ plus everything a push-based flow needs (`enable_ansible_control`, default `true
      --secret-string '{"ssh_private_key":"...","winrm_username":"zmsadmin","winrm_password":"<pw>"}'
    ```
 
-2. On the control node, the secret name/ARN + region are already in
-   `/etc/ansible/secrets.env` and `/etc/ansible/secret_vars.yml`. Point your `aws_ec2`
-   inventory at `tag:OS` / `tag:Role`; the SSH key and WinRM credential are read from the
-   single secret's JSON at run time using those injected IDs.
+2. On the control node, the secret name/ARN, the region and the estate's
+   `Environment` tag are already in `/etc/ansible/estate.env` (0640 root). The
+   Ansible repo's `aws_ec2` inventory filters on them, and the SSH key and WinRM
+   credential are read from the single secret's JSON at run time. For a manual run,
+   use `sudo /opt/control-repo/scripts/estate-shell.sh`, which loads that file and
+   drops to `ubuntu`.
+
+3. Check the control node from your workstation, without logging in:
+
+   ```bash
+   terraform output -raw verify_control_node
+   ```
+
+   prints two commands. The first sends `scripts/verify-control-node.sh` through
+   SSM Run Command (base64-encoded inside the command, so nothing is copied to the
+   instance) and prints a CommandId; the second, run with that id about a minute
+   later, prints the report: cloud-init status, `estate.env`, the instance role,
+   every instance the inventory will see with its contract tags, the secret's key
+   names (never values), a WinRM 5986 NTLM check of every Windows host with the
+   secret's credentials, and the Ansible timers. The last line is `PASS`. Same
+   gate as the Azure lab's `verify_control_node`.
 
 ---
 
@@ -935,7 +982,8 @@ bare `1`/`2`/`3` for Windows. `all_host_private_ips` re-keys those as `win-1`,
 
 **Ansible control node** — `ansible_control_private_ip`, `ansible_control_instance_id`,
 `ansible_control_security_group_id`, `ansible_control_fqdn`, `ansible_secret_arn`,
-`ansible_secret_name`.
+`ansible_secret_name`. Every example also has `verify_control_node` (see
+[Bring-up order for Ansible](#bring-up-order-for-ansible)).
 
 **Other** — `key_pair_name`, `private_key_path` (`sensitive`), `instance_profile_arn`,
 `stack_suffix`.
@@ -1041,9 +1089,10 @@ consumes them.
 
 0. `cd examples/<adds|web-app|multi-environment-ring-fencing|custom>` —
    Terraform is never run from the repository root.
-1. `cp terraform.tfvars.example terraform.tfvars` and set `bastion_allowed_cidrs`
-   (+ `windows_admin_password` and `dsrm_password` for `adds` or a Windows-enabled
-   `custom`).
+1. `cp terraform.tfvars.example terraform.tfvars` and set `bastion_allowed_cidrs`;
+   `cp secrets.auto.tfvars.example secrets.auto.tfvars` and fill in the passwords it
+   lists (`windows_admin_password` and `dsrm_password` for `adds`;
+   `windows_admin_password` always for `custom`).
 2. `terraform init`
 3. `terraform apply` — VPC, subnets (incl. management), NAT, endpoints, bastion,
    compute, IAM, KMS, key pair, secrets containers, Ansible control node, DNS.
@@ -1096,7 +1145,9 @@ Notes:
 | Symptom | Likely cause / fix |
 |---|---|
 | `apply` fails on `bastion_allowed_cidrs` | Required with ≥1 CIDR; set your admin `/32` (or `0.0.0.0/0` to allow any source). |
-| `apply` fails on `windows_admin_password` | Required with no default; set it or export `TF_VAR_windows_admin_password`. |
+| `apply` fails on `windows_admin_password` | Required with no default; set it in `secrets.auto.tfvars` or export `TF_VAR_windows_admin_password`. |
+| `plan` fails with "Subnets outside vpc_cidr" / "Overlapping subnets" | A pinned subnet CIDR (or a ring's `cidr`) is outside the VPC or collides with another subnet; the message names both. Fix the CIDR -- nothing has been created yet. |
+| `plan` warns `domain_join_matches_admin_password` | `domain_join_username` names the Windows admin account with a different password. Empty both `domain_join_*` (recommended) or make the passwords match. |
 | Can't reach a private host | Connect through the bastion (`ProxyJump`) or Session Manager; private hosts have no public IP by design. |
 | WinRM auth fails from Ansible | Read the consolidated secret and confirm the WinRM keys actually hold values. Terraform populates them by default (`populate_ansible_secret = true`); if you set it `false`, the container exists but the JSON is empty and Ansible resolves the credentials to `''` rather than erroring. There is no SG rule to check — 5986 is already open from the whole VPC CIDR. |
 | Ansible inventory empty | Confirm the control node role has `ec2:Describe*` and instances carry `OS`/`Role` tags. |

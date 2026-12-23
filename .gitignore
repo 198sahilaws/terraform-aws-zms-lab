@@ -50,6 +50,10 @@ crash.*.log
 *.tfvars.json
 !terraform.tfvars.example
 !*.tfvars.example
+# The per-example password files (copied from secrets.auto.tfvars.example).
+# `*.tfvars` above already matches them; named so a future `!` cannot expose them.
+secrets.auto.tfvars
+*.secrets.tfvars
 
 # Local override files: Terraform merges these automatically and they are meant
 # to be machine-local, so committing one silently changes everyone's plan.

@@ -28,6 +28,33 @@ locals {
 
   # Number of NAT gateways to create.
   nat_gateway_count = var.enable_nat_gateway ? (var.single_nat_gateway ? 1 : length(local.azs)) : 0
+  # --- Subnet layout guardrails (preconditions on aws_vpc.this) ---------------
+  # Every subnet this module will create, by name. Checked at PLAN time for
+  # subnets outside vpc_cidr and subnets that overlap each other, so a bad
+  # pinned CIDR fails with the offending names instead of AWS rejecting
+  # CreateSubnet halfway through an apply, after the VPC and some subnets
+  # already exist. Same checks as the Azure lab's network module.
+  subnet_map = merge(
+    { for i, c in local.public_cidrs : "public-${i + 1}" => c },
+    { for i, c in local.private_app_cidrs : "private-app-${i + 1}" => c },
+    { for i, c in local.private_eks_cidrs : "private-k8s-${i + 1}" => c },
+    { for i, c in local.management_cidrs : "management-${i + 1}" => c },
+  )
+  subnet_list = [for n, c in local.subnet_map : { name = n, net = split("/", c)[0], prefix = tonumber(split("/", c)[1]) }]
+  vpc_prefix  = tonumber(split("/", var.vpc_cidr)[1])
+
+  subnets_outside_vpc = [
+    for s in local.subnet_list : s.name
+    if s.prefix < local.vpc_prefix || cidrhost("${s.net}/${local.vpc_prefix}", 0) != cidrhost(var.vpc_cidr, 0)
+  ]
+  # Two networks overlap exactly when they share the network address at the
+  # shorter (wider) of their two prefixes.
+  overlapping_subnets = flatten([
+    for i, a in local.subnet_list : [
+      for j, b in local.subnet_list : "${a.name} and ${b.name}"
+      if i < j && cidrhost("${a.net}/${min(a.prefix, b.prefix)}", 0) == cidrhost("${b.net}/${min(a.prefix, b.prefix)}", 0)
+    ]
+  ])
 }
 
 #############################
@@ -40,6 +67,17 @@ resource "aws_vpc" "this" {
   enable_dns_hostnames = true
 
   tags = merge(var.tags, { Name = "${var.name_prefix}-vpc${local.sfx}" })
+
+  lifecycle {
+    precondition {
+      condition     = length(local.subnets_outside_vpc) == 0
+      error_message = "Subnets outside vpc_cidr (${var.vpc_cidr}): ${join(", ", [for n in local.subnets_outside_vpc : "${n} ${local.subnet_map[n]}"])}."
+    }
+    precondition {
+      condition     = length(local.overlapping_subnets) == 0
+      error_message = "Overlapping subnets: ${join("; ", local.overlapping_subnets)}. Subnets: ${jsonencode(local.subnet_map)}."
+    }
+  }
 }
 
 resource "aws_internet_gateway" "this" {

@@ -20,8 +20,9 @@
 #   11. Credentials stored in the consolidated secret
 #   12. Software artifacts
 #
-#  SECRETS: anything marked "sensitive" is better supplied as an environment
-#  variable than committed here, e.g.
+#  SECRETS: no passwords in this file. They go in secrets.auto.tfvars
+#  (cp secrets.auto.tfvars.example secrets.auto.tfvars; git-ignored, loaded
+#  automatically) or TF_VAR_* environment variables, e.g.
 #      export TF_VAR_windows_admin_password='...'
 ###############################################################################
 
@@ -231,8 +232,8 @@ rhel10_server_roles = [] # e.g. ["web", "client"]
 #  The request path is client -> web:8090 -> middleware:8091 -> db:3306, three
 #  hosts and three TCP hops, which is the entire point of the app.
 #
-#  ALSO REQUIRED: set servicedesk_db_password in section 11. Leave it empty and
-#  the app account `sdapp` silently falls back to the MySQL root password —
+#  ALSO REQUIRED: set servicedesk_db_password in secrets.auto.tfvars. Leave it
+#  empty and the app account `sdapp` silently falls back to the MySQL root password —
 #  converge still goes green and the warning is easy to miss in the log.
 #
 #  Verify afterwards from the control node:
@@ -399,8 +400,8 @@ windows_bastion_instance_type = "t3.medium" # Windows bastion
 ###############################################################################
 
 windows_admin_username = "zmsadmin"
-# SENSITIVE — prefer: export TF_VAR_windows_admin_password='...'
-windows_admin_password = "ChangeMe-Str0ng!Passw0rd"
+# windows_admin_password is REQUIRED and lives in secrets.auto.tfvars
+# (cp secrets.auto.tfvars.example secrets.auto.tfvars, or TF_VAR_*).
 
 
 ###############################################################################
@@ -424,28 +425,16 @@ populate_ansible_secret = true
 # 11. CREDENTIALS STORED IN THE CONSOLIDATED SECRET
 #     Terraform writes these as keys in ONE AWS Secrets Manager secret. Each
 #     playbook reads only the single field it needs, at the point of use.
-#     All optional (default empty) — prefer TF_VAR_* env vars over committing.
+#     Set in secrets.auto.tfvars (or TF_VAR_*), never in this file.
 ###############################################################################
 
+# The passwords themselves (dsrm_password, domain_join_username/password,
+# mysql_root_password, servicedesk_db_password, samba_password) live in
+# secrets.auto.tfvars -- secrets.auto.tfvars.example in this directory says
+# which playbook uses each and when to set it. Only the non-secret AD naming
+# stays here:
 # ad_domain_name       = "alcor.co.in"             # ADDomain tag -> forest the AD plays build/join
 # ad_netbios_name      = ""                        # ADNetBIOS tag; empty = first label upper-cased
-# dsrm_password        = "..."                     # windows-adds / windows-adc / windows-rodc
-# domain_join_username = "ALCOR\\joinadmin"        # windows-adc / windows-rodc / windows-domain-join
-# domain_join_password = "..."                     # windows-adc / windows-rodc / windows-domain-join
-# mysql_root_password  = "..."                     # all *-mysql / *-mariadb playbooks
-# samba_password       = "..."                     # linux-fileshare (Samba account)
-#
-# servicedesk_db_password = "..."                  # servicedesk-db / servicedesk-middleware
-#     The Service Desk app account ('sdapp'), deliberately NOT the root password
-#     above. Leave it unset and servicedesk-db.yml falls back to root, which
-#     hands the middleware tier full control of the instance. SET THIS whenever
-#     you use Recipe A in section 6b — the fallback is a warning in the converge
-#     log, not an error, so an unset value is easy to ship by accident.
-#
-#  These are the only Service-Desk-related knobs. There is no key for the ZMS
-#  microservices lab yet: its app account reuses mysql_root_password unless you
-#  override zms_app_db_password_override on the Ansible side. If you run Recipe
-#  B, that is the gap to be aware of.
 
 
 ###############################################################################

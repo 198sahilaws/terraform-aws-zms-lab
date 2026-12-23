@@ -107,15 +107,7 @@ reconverge_minutes  = 60
 
 populate_ansible_secret = true
 
-# One MySQL root password for every ring's db host. The rings are separated by
-# network, not by credential — do not read this as a per-ring secret. Prefer
-# TF_VAR_mysql_root_password over writing it here.
-mysql_root_password = ""
-
-# Password for the Service Desk application's own MySQL account ('sdapp'), again
-# one value for every ring. Empty means playbooks/servicedesk-db.yml reuses the
-# root password above, so each ring's middleware host would hold root
-# credentials for its own db host. Prefer TF_VAR_servicedesk_db_password.
-servicedesk_db_password = ""
-
-samba_password = ""
+# Passwords (mysql_root_password, servicedesk_db_password, samba_password) live
+# in secrets.auto.tfvars: cp secrets.auto.tfvars.example secrets.auto.tfvars.
+# Set servicedesk_db_password there -- empty puts root credentials on the
+# middleware tier.

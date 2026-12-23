@@ -13,9 +13,9 @@
 # The machine list is FIXED by this deployment. To change it, use ../custom.
 #
 # MINIMUM EDITS before apply:
-#   bastion_allowed_cidrs
-#   windows_admin_password   (or export TF_VAR_windows_admin_password)
-#   dsrm_password            (or export TF_VAR_dsrm_password)
+#   bastion_allowed_cidrs (here)
+#   windows_admin_password and dsrm_password in secrets.auto.tfvars
+#     (cp secrets.auto.tfvars.example secrets.auto.tfvars, or TF_VAR_*)
 ###############################################################################
 
 # --- Naming ------------------------------------------------------------------
@@ -60,20 +60,13 @@ reconverge_minutes  = 60
 
 populate_ansible_secret = true
 
-# --- REQUIRED: Windows / AD credentials --------------------------------------
-# Prefer TF_VAR_* environment variables over writing these to disk.
-# Both must satisfy the AD default password policy (>=7 chars, 3 of 4 character
-# classes, not based on the account name) or forest creation fails.
+# --- Windows / AD -------------------------------------------------------------
+# Passwords (windows_admin_password, dsrm_password, optional domain_join_*) live
+# in secrets.auto.tfvars -- see secrets.auto.tfvars.example in this directory.
 windows_admin_username = "zmsadmin"
-windows_admin_password = "" # TF_VAR_windows_admin_password
-dsrm_password          = "" # TF_VAR_dsrm_password
 
 # The AD forest. Published as the ADDomain / ADNetBIOS tags on every Windows
 # host; the Ansible AD plays read the tags. ad_netbios_name defaults to the first
 # label upper-cased (alcor.co.in -> ALCOR). Do not change after the forest exists.
 # ad_domain_name  = "alcor.co.in"
 # ad_netbios_name = ""
-
-# Used by windows-domain-join.yml once the forest exists.
-domain_join_username = "ALCOR\\zmsadmin"
-domain_join_password = "" # TF_VAR_domain_join_password

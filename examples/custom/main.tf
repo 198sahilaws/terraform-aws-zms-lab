@@ -127,10 +127,10 @@ module "estate" {
 
   # The forest. publish_ad_domain tags every Windows host with ADDomain /
   # ADNetBIOS, which the Ansible AD plays read instead of a hard-coded domain.
-  ad_domain_name    = var.ad_domain_name
-  ad_netbios_name   = local.ad_netbios_name
-  publish_ad_domain = true
-  mysql_root_password            = var.mysql_root_password
-  servicedesk_db_password        = var.servicedesk_db_password
-  samba_password                 = var.samba_password
+  ad_domain_name          = var.ad_domain_name
+  ad_netbios_name         = local.ad_netbios_name
+  publish_ad_domain       = true
+  mysql_root_password     = var.mysql_root_password
+  servicedesk_db_password = var.servicedesk_db_password
+  samba_password          = var.samba_password
 }

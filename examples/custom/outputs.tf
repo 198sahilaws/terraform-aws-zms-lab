@@ -261,3 +261,13 @@ output "connection_details_file" {
   description = "Path to the generated connection-details.txt (instance names, IDs, subnets, IPs, SSH/RDP)."
   value       = module.estate.connection_details_file
 }
+
+output "verify_control_node" {
+  description = "Runs ../../scripts/verify-control-node.sh on the control node through SSM Run Command (print with: terraform output -raw verify_control_node). Step 1 prints a CommandId; give it to step 2 about a minute later. Works from bash and PowerShell."
+  value = module.estate.ansible_control_instance_id == null ? null : join("\n", [
+    "# 1. Send (the script travels base64-encoded inside the command; prints a CommandId):",
+    "aws ssm send-command --region ${var.aws_region} --instance-ids ${module.estate.ansible_control_instance_id} --document-name AWS-RunShellScript --comment verify-control-node --parameters commands='echo ${filebase64("${path.module}/../../scripts/verify-control-node.sh")} | base64 -d | bash' --query Command.CommandId --output text",
+    "# 2. Read the report (expect PASS on the last line):",
+    "aws ssm get-command-invocation --region ${var.aws_region} --instance-id ${module.estate.ansible_control_instance_id} --command-id <CommandId> --query StandardOutputContent --output text",
+  ])
+}
