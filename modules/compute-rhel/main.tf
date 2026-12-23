@@ -1,6 +1,13 @@
 locals {
   sfx = var.suffix == "" ? "" : "-${var.suffix}"
 
+  # vpc_cidr is the primary trust boundary; trusted_cidrs widens it without
+  # widening the VPC. With trusted_cidrs empty this is exactly [var.vpc_cidr],
+  # so the flat estate sees no diff. The ring-fenced estate passes one ring's
+  # supernet as vpc_cidr and the shared admin subnets as trusted_cidrs (same
+  # input as compute-ubuntu).
+  ingress_cidrs = distinct(concat([var.vpc_cidr], var.trusted_cidrs))
+
   # One pool per RHEL major version. A pool no host asks for is simply not
   # looked up, so an estate can run RHEL 9 only, or 8 + 10, side by side.
   pools = {
@@ -113,7 +120,7 @@ resource "aws_security_group" "rhel" {
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
-    cidr_blocks = [var.vpc_cidr]
+    cidr_blocks = local.ingress_cidrs
   }
 
   egress {

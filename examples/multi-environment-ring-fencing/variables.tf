@@ -3,8 +3,9 @@
 #############################
 #
 # Only the knobs that legitimately vary per operator are exposed. The estate's
-# SHAPE — Ubuntu only, one host per tier per ring, one shared bastion and one
-# shared control node — is fixed in main.tf. For full control use ../custom.
+# SHAPE — one host per tier per ring, one shared bastion and one shared
+# control node — is fixed in main.tf; tier_os picks each tier's distro. For another shape, copy this
+# directory (README, Building your own shape).
 
 #############################
 # Naming & tagging
@@ -106,7 +107,7 @@ variable "aws_region" {
 }
 
 variable "vpc_cidr" {
-  description = "CIDR for the single shared VPC. Must not overlap the other deployments (adds 10.192, web-app 10.191, custom 10.0) or anything you intend to peer with. Needs room for the shared block plus one /20 per ring."
+  description = "CIDR for the single shared VPC. Must not overlap the other deployments (adds 10.192, web-app 10.191, web-app-adds 10.193) or anything you intend to peer with. Needs room for the shared block plus one /20 per ring."
   type        = string
   default     = "10.90.0.0/16"
 }
@@ -155,10 +156,54 @@ variable "bastion_allowed_cidrs" {
 # Instance sizing
 #############################
 
+variable "tier_os" {
+  description = <<-EOT
+    Distro per tier, applied in every ring (the Azure lab's tier_os). Ubuntu by
+    default. distro: amazon | ubuntu | rhel | sles; os_version: rhel 8 | 9 |
+    10, sles 15 | 16 (null = rhel 9, sles 15), none for amazon and ubuntu
+    (their release comes from the AMI SSM parameter). The db tier gets Oracle
+    MySQL on Ubuntu and MariaDB on the others. Changing a tier's distro REPLACES
+    that tier's host in every ring.
+  EOT
+  type = map(object({
+    distro     = string
+    os_version = optional(string)
+  }))
+  default = {
+    web        = { distro = "ubuntu" }
+    middleware = { distro = "ubuntu" }
+    db         = { distro = "ubuntu" }
+    client     = { distro = "ubuntu" }
+  }
+
+  validation {
+    condition     = toset(keys(var.tier_os)) == toset(["web", "middleware", "db", "client"])
+    error_message = "tier_os must have exactly the keys web, middleware, db, client."
+  }
+}
+
 variable "ubuntu_instance_type" {
-  description = "Default instance type for ring hosts. Override per ring with environments[].instance_type."
+  description = "Default instance type for ring hosts (every distro unless its own type below is set). Override per ring with environments[].instance_type."
   type        = string
   default     = "t3.medium"
+}
+
+variable "amazon_linux_instance_type" {
+  description = "Instance type for Amazon Linux ring hosts. Null uses ubuntu_instance_type."
+  type        = string
+  default     = null
+}
+
+variable "rhel_instance_type" {
+  description = "Instance type for RHEL ring hosts. Null uses ubuntu_instance_type. Avoid 1 GiB sizes: dnf can run out of memory."
+  type        = string
+  default     = null
+}
+
+variable "sles_instance_type" {
+  description = "Instance type for SLES ring hosts. Null uses ubuntu_instance_type. Avoid 1 GiB sizes: zypper can run out of memory."
+  type        = string
+  default     = null
 }
 
 variable "bastion_instance_type" {
@@ -171,6 +216,12 @@ variable "ansible_control_instance_type" {
   description = "Instance type for the shared Ansible control node. It converges every ring, so it works harder here than in a single-environment estate."
   type        = string
   default     = "t3.medium"
+}
+
+variable "amazon_linux_ami_ssm_parameter" {
+  description = "SSM public parameter resolving to the Amazon Linux AMI (tiers on distro amazon)."
+  type        = string
+  default     = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
 }
 
 variable "ubuntu_ami_ssm_parameter" {
@@ -230,7 +281,7 @@ variable "populate_ansible_secret" {
 }
 
 variable "mysql_root_password" {
-  description = "MySQL root password used by playbooks/ubuntu-mysql.yml on every ring's db host (consolidated secret key 'mysql_root_password'). One value across all rings — the rings are separated by network, not by credential."
+  description = "Root password of every ring's db host: Oracle MySQL on Ubuntu, MariaDB on Amazon Linux, RHEL and SLES (consolidated secret key 'mysql_root_password'). One value across all rings — the rings are separated by network, not by credential."
   type        = string
   sensitive   = true
   default     = ""

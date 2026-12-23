@@ -4,7 +4,8 @@
 #
 # Only the knobs that legitimately vary per operator are exposed. The estate's
 # SHAPE (which machines, which roles, which bastion) is fixed in main.tf — see
-# the comment there. For full control use ../custom.
+# the comment there. For another distro use ../web-app-adds; for another shape,
+# copy this directory (README, Building your own shape).
 
 #############################
 # Naming & tagging
@@ -78,6 +79,39 @@ variable "single_nat_gateway" {
   description = "Use one shared NAT gateway instead of one per AZ. Defaults to true here: this is a three-host lab estate, and a second NAT gateway roughly doubles the standing cost for availability the estate does not need."
   type        = bool
   default     = true
+}
+
+variable "client_subnet_cidrs" {
+  description = "CIDRs of the client subnets (the client host), one per AZ. Empty (default) cuts them from vpc_cidr at offset 40: 10.191.40.0/24 and 10.191.41.0/24 with the default VPC. Changing it REPLACES the client."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for c in var.client_subnet_cidrs : can(cidrhost(c, 0))])
+    error_message = "client_subnet_cidrs must be IPv4 CIDR blocks (plan also checks that they lie inside vpc_cidr, overlap no other subnet and number one per AZ)."
+  }
+}
+
+variable "infra_subnet_cidrs" {
+  description = "CIDRs of the infra subnets, kept empty for infrastructure services, one per AZ. Empty (default) cuts them from vpc_cidr at offset 50: 10.191.50.0/24 and 10.191.51.0/24 with the default VPC."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for c in var.infra_subnet_cidrs : can(cidrhost(c, 0))])
+    error_message = "infra_subnet_cidrs must be IPv4 CIDR blocks (plan also checks that they lie inside vpc_cidr, overlap no other subnet and number one per AZ)."
+  }
+}
+
+variable "ansible_management_subnet_cidrs" {
+  description = "CIDRs of the ansible-management subnets (the Ansible control node only, in the first AZ), one per AZ. Empty (default) cuts them from vpc_cidr at offset 60: 10.191.60.0/24 and 10.191.61.0/24 with the default VPC. Changing it REPLACES the control node."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for c in var.ansible_management_subnet_cidrs : can(cidrhost(c, 0))])
+    error_message = "ansible_management_subnet_cidrs must be IPv4 CIDR blocks (plan also checks that they lie inside vpc_cidr, overlap no other subnet and number one per AZ)."
+  }
 }
 
 variable "private_dns_zone_name" {

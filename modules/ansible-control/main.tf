@@ -11,11 +11,6 @@ data "aws_ssm_parameter" "ami" {
   name = var.ami_ssm_parameter
 }
 
-# AZ of the chosen subnet, so the repo volume is created alongside the instance.
-data "aws_subnet" "selected" {
-  id = var.subnet_id
-}
-
 #############################
 # Security group (private; admin SSH from the bastion only)
 #############################
@@ -73,9 +68,10 @@ resource "aws_iam_role" "control" {
 # nothing beyond these three.
 #
 # NOT ec2:DescribeInstanceAttribute. With resources = ["*"] it reads ANY
-# instance's user-data in the account and region -- and compute-windows puts the
-# Windows admin password in user-data, so this node could read the passwords of
-# every other deployment's Windows hosts too. (DescribeInstances cannot be
+# instance's user-data in the account and region, including every other
+# deployment's. Windows passwords no longer travel in user-data (first boot
+# fetches them from Secrets Manager; see modules/windows-credential), but
+# user-data is still no business of an inventory reader. (DescribeInstances cannot be
 # scoped by tag, so the inventory's tag filter, not IAM, keeps estates apart;
 # Azure scopes the equivalent permission to the estate's resource group.)
 data "aws_iam_policy_document" "inventory" {

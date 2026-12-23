@@ -60,8 +60,13 @@ output "ring_instance_ids" {
 }
 
 output "ring_security_group_ids" {
-  description = "Map of ring => the security group that IS that ring's fence."
+  description = "Map of ring => the security groups that ARE that ring's fence (one per distro the tiers use; one with the all-Ubuntu default)."
   value       = module.estate.ring_security_group_ids
+}
+
+output "tier_os" {
+  description = "Distro and version per tier, the same in every ring."
+  value       = module.estate.tier_os
 }
 
 output "tier_subnets" {

@@ -1,5 +1,14 @@
 data "aws_availability_zones" "available" {
   state = "available"
+
+  # Regular AZs only. Local Zones and Wavelength Zones the account has opted
+  # into are also "available", and their names sort first (us-west-2-lax-1a
+  # before us-west-2a), so slice(0, az_count) could pick one. They lack NAT
+  # gateways, most instance types and several interface endpoints.
+  filter {
+    name   = "opt-in-status"
+    values = ["opt-in-not-required"]
+  }
 }
 
 locals {
@@ -26,6 +35,22 @@ locals {
     for i in local.az_indexes : cidrsubnet(var.vpc_cidr, 8, i + 30)
   ]
 
+  # Extra private subnets (e.g. client / infra / ansible-management), one per
+  # AZ, flattened to "<name>-<n>" (n = 1-based AZ position) so each has a
+  # stable for_each key. Explicit cidrs must list one block per AZ; the
+  # precondition on aws_vpc.this says so at plan time.
+  extra_cidrs = {
+    for name, s in var.extra_subnets : name => (
+      s.cidrs != null ? s.cidrs : [for i in local.az_indexes : cidrsubnet(var.vpc_cidr, 8, s.offset + i)]
+    )
+  }
+  extra_subnet_list = flatten([
+    for name, cidrs in local.extra_cidrs : [
+      for i, c in cidrs : { key = "${name}-${i + 1}", name = name, az = i, cidr = c } if i < length(local.azs)
+    ]
+  ])
+  extra_subnets_bad_count = [for name, cidrs in local.extra_cidrs : name if length(cidrs) != length(local.azs)]
+
   # Number of NAT gateways to create.
   nat_gateway_count = var.enable_nat_gateway ? (var.single_nat_gateway ? 1 : length(local.azs)) : 0
   # --- Subnet layout guardrails (preconditions on aws_vpc.this) ---------------
@@ -39,6 +64,7 @@ locals {
     { for i, c in local.private_app_cidrs : "private-app-${i + 1}" => c },
     { for i, c in local.private_eks_cidrs : "private-k8s-${i + 1}" => c },
     { for i, c in local.management_cidrs : "management-${i + 1}" => c },
+    { for e in local.extra_subnet_list : e.key => e.cidr },
   )
   subnet_list = [for n, c in local.subnet_map : { name = n, net = split("/", c)[0], prefix = tonumber(split("/", c)[1]) }]
   vpc_prefix  = tonumber(split("/", var.vpc_cidr)[1])
@@ -76,6 +102,10 @@ resource "aws_vpc" "this" {
     precondition {
       condition     = length(local.overlapping_subnets) == 0
       error_message = "Overlapping subnets: ${join("; ", local.overlapping_subnets)}. Subnets: ${jsonencode(local.subnet_map)}."
+    }
+    precondition {
+      condition     = length(local.extra_subnets_bad_count) == 0
+      error_message = "extra_subnets ${join(", ", local.extra_subnets_bad_count)}: cidrs must list exactly one block per availability zone (${length(local.azs)})."
     }
   }
 }
@@ -148,6 +178,22 @@ resource "aws_subnet" "management" {
   tags = merge(var.tags, {
     Name = "${var.name_prefix}-management-${local.azs[0]}${local.sfx}"
     Tier = "management"
+  })
+}
+
+# Extra private subnets (extra_subnets): one per AZ, like private-app, and
+# routed the same way. Tier carries the name, as the Azure lab's subnet does.
+resource "aws_subnet" "extra" {
+  for_each = { for e in local.extra_subnet_list : e.key => e }
+
+  vpc_id                  = aws_vpc.this.id
+  cidr_block              = each.value.cidr
+  availability_zone       = local.azs[each.value.az]
+  map_public_ip_on_launch = false
+
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-${each.value.name}-${local.azs[each.value.az]}${local.sfx}"
+    Tier = each.value.name
   })
 }
 
@@ -233,6 +279,12 @@ resource "aws_route_table_association" "management" {
   route_table_id = aws_route_table.private[count.index].id
 }
 
+resource "aws_route_table_association" "extra" {
+  for_each       = { for e in local.extra_subnet_list : e.key => e }
+  subnet_id      = aws_subnet.extra[each.key].id
+  route_table_id = aws_route_table.private[each.value.az].id
+}
+
 #############################
 # VPC Endpoints (keep SSM/EC2/S3 traffic off the public internet)
 #############################
@@ -262,8 +314,23 @@ resource "aws_security_group" "endpoints" {
   tags = merge(var.tags, { Name = "${var.name_prefix}-vpce-sg${local.sfx}" })
 }
 
+# Ordering gate for the interface endpoints. Each endpoint puts a network
+# interface in every private-app subnet and AWS picks its address. Where the
+# estate's domain controllers sit in private-app (examples/adds), their fixed
+# addresses are protected by subnet CIDR reservations that the estate creates
+# alongside this module; without this gate the two run in parallel, and an
+# endpoint interface can take .10-.12 first, making the DC launch fail with
+# "address already in use". Reservations exclude auto-assignment only once they
+# exist, so the endpoints wait for them. Adding a dependency does not replace
+# endpoints that already exist.
+resource "terraform_data" "interface_endpoint_gate" {
+  input = var.interface_endpoint_prerequisites
+}
+
 resource "aws_vpc_endpoint" "interface" {
   for_each = toset(var.interface_endpoints)
+
+  depends_on = [terraform_data.interface_endpoint_gate]
 
   vpc_id              = aws_vpc.this.id
   service_name        = "com.amazonaws.${var.aws_region}.${each.value}"

@@ -66,7 +66,26 @@ output "subnet_azs" {
     { for s in aws_subnet.private_app : s.id => s.availability_zone },
     { for s in aws_subnet.private_eks : s.id => s.availability_zone },
     { for s in aws_subnet.management : s.id => s.availability_zone },
+    { for s in aws_subnet.extra : s.id => s.availability_zone },
   )
+}
+
+output "extra_subnet_ids" {
+  description = "extra_subnets by name: list of subnet IDs, one per AZ in AZ order."
+  value = {
+    for name, cidrs in local.extra_cidrs : name => [
+      for i in range(min(length(cidrs), length(local.azs))) : aws_subnet.extra["${name}-${i + 1}"].id
+    ]
+  }
+}
+
+output "extra_subnet_cidrs" {
+  description = "extra_subnets by name: list of subnet CIDRs, one per AZ in AZ order."
+  value = {
+    for name, cidrs in local.extra_cidrs : name => [
+      for i in range(min(length(cidrs), length(local.azs))) : aws_subnet.extra["${name}-${i + 1}"].cidr_block
+    ]
+  }
 }
 
 output "nat_gateway_ids" {

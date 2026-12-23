@@ -62,6 +62,36 @@ variable "management_subnet_cidrs" {
   default     = []
 }
 
+variable "extra_subnets" {
+  description = <<-EOT
+    Private subnets beyond the four tiers, keyed by name (the Azure lab's
+    extra_subnets; web-app-adds uses client, infra and ansible-management).
+    Like private-app, each is one subnet per AZ, routed through that AZ's NAT
+    gateway. Give exactly one of:
+      offset : /24 number of the FIRST AZ's subnet; AZ n gets offset + n - 1
+               (offset 40 -> 10.x.40.0/24, 10.x.41.0/24)
+      cidrs  : explicit CIDRs, one per AZ, in AZ order
+  EOT
+  type = map(object({
+    offset = optional(number)
+    cidrs  = optional(list(string))
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for n in keys(var.extra_subnets) : can(regex("^[a-z][a-z0-9-]{1,20}$", n)) && !contains(["public", "private-app", "private-k8s", "private-eks", "management"], n)])
+    error_message = "extra_subnets names must be 2-21 lowercase letters, digits or hyphens, start with a letter, and not reuse a tier name (public, private-app, private-k8s, management)."
+  }
+  validation {
+    condition     = alltrue([for s in values(var.extra_subnets) : (s.offset == null) != (s.cidrs == null)])
+    error_message = "Each extra_subnets entry needs exactly one of offset or cidrs."
+  }
+  validation {
+    condition     = alltrue([for s in values(var.extra_subnets) : s.offset == null || (floor(coalesce(s.offset, 0)) == coalesce(s.offset, 0) && coalesce(s.offset, 0) >= 1 && coalesce(s.offset, 0) <= 250)])
+    error_message = "extra_subnets offsets must be whole numbers from 1 to 250. Collisions with the tiers (0, 10, 20, 30 and up) are caught at plan time with the subnet names."
+  }
+}
+
 variable "map_public_ip_on_launch" {
   description = "Whether instances launched into the public subnets receive a public IP automatically."
   type        = bool
@@ -98,4 +128,10 @@ variable "enable_s3_gateway_endpoint" {
   description = "Whether to create the S3 gateway VPC endpoint (used by SSM Distributor artifacts)."
   type        = bool
   default     = true
+}
+
+variable "interface_endpoint_prerequisites" {
+  description = "IDs the interface endpoints must wait for. The estate passes its domain-controller subnet CIDR reservations here, so the endpoints' network interfaces (which take addresses in the private-app subnets) cannot grab a fixed DC address before it is reserved."
+  type        = list(string)
+  default     = []
 }

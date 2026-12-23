@@ -12,6 +12,16 @@ output "vpc_cidr" {
   value       = module.estate.vpc_cidr
 }
 
+output "subnet_cidrs" {
+  description = "Every subnet by name (one CIDR per AZ), including client, infra (empty) and ansible-management (control node)."
+  value = merge({
+    "public"      = module.estate.public_subnet_cidrs
+    "private-app" = module.estate.private_app_subnet_cidrs
+    "private-k8s" = module.estate.private_eks_subnet_cidrs
+    "management"  = module.estate.management_subnet_cidrs
+  }, module.estate.extra_subnet_cidrs)
+}
+
 output "bastion_public_ip" {
   description = "Public IP of the Ubuntu bastion — the SSH entry point."
   value       = module.estate.bastion_public_ip

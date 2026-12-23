@@ -68,6 +68,32 @@ variable "tiers" {
 # Network
 #############################
 
+variable "tier_os" {
+  description = <<-EOT
+    Distro per tier, applied in every ring (the Azure lab's tier_os). Tiers not
+    listed run Ubuntu. distro: amazon | ubuntu | rhel | sles; os_version: rhel
+    8 | 9 | 10, sles 15 | 16 (null = rhel 9, sles 15), none for amazon and
+    ubuntu (their release comes from the AMI SSM parameter). Changing a tier's
+    distro or version REPLACES that tier's host in every ring.
+  EOT
+  type = map(object({
+    distro     = string
+    os_version = optional(string)
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([for o in values(var.tier_os) : (
+      contains(["amazon", "ubuntu", "rhel", "sles"], o.distro) &&
+      (o.os_version == null || contains(
+        lookup({ amazon = [], ubuntu = [], rhel = ["8", "9", "10"], sles = ["15", "16"] }, o.distro, []),
+        coalesce(o.os_version, "-")
+      ))
+    )])
+    error_message = "Each tier_os entry needs distro amazon, ubuntu, rhel or sles, and an os_version that distro offers: rhel 8 | 9 | 10, sles 15 | 16, none for amazon and ubuntu."
+  }
+}
+
 variable "vpc_cidr" {
   description = "CIDR for the single shared VPC. Must be large enough for the shared block plus one supernet per ring."
   type        = string
@@ -149,9 +175,33 @@ variable "bastion_allowed_cidrs" {
 #############################
 
 variable "ubuntu_instance_type" {
-  description = "Default instance type for ring hosts; overridable per ring via environments[].instance_type."
+  description = "Default instance type for Ubuntu ring hosts, and for every other distro whose own type below is null; overridable per ring via environments[].instance_type."
   type        = string
   default     = "t3.medium"
+}
+
+variable "amazon_linux_instance_type" {
+  description = "Default instance type for Amazon Linux ring hosts (tier_os). Null uses ubuntu_instance_type."
+  type        = string
+  default     = null
+}
+
+variable "rhel_instance_type" {
+  description = "Default instance type for RHEL ring hosts (tier_os). Null uses ubuntu_instance_type. Avoid 1 GiB sizes: dnf can run out of memory."
+  type        = string
+  default     = null
+}
+
+variable "sles_instance_type" {
+  description = "Default instance type for SLES ring hosts (tier_os). Null uses ubuntu_instance_type. Avoid 1 GiB sizes: zypper can run out of memory."
+  type        = string
+  default     = null
+}
+
+variable "amazon_linux_ami_ssm_parameter" {
+  description = "SSM public parameter resolving to the Amazon Linux AMI (tiers on distro amazon)."
+  type        = string
+  default     = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
 }
 
 variable "bastion_instance_type" {

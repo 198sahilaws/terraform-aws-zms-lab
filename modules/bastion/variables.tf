@@ -20,11 +20,6 @@ variable "vpc_id" {
   type        = string
 }
 
-variable "vpc_cidr" {
-  description = "VPC CIDR; the bastion egresses to this range to reach private hosts."
-  type        = string
-}
-
 variable "subnet_id" {
   description = "Public subnet ID to launch the bastion into."
   type        = string

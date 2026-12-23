@@ -25,6 +25,12 @@ variable "vpc_cidr" {
   type        = string
 }
 
+variable "trusted_cidrs" {
+  description = "Additional ranges allowed all-inbound alongside vpc_cidr. Default [] makes the ingress rule identical to passing vpc_cidr alone, so existing deployments see no diff. The ring-fenced estate uses it to re-admit the shared public and management subnets after narrowing vpc_cidr to one ring."
+  type        = list(string)
+  default     = []
+}
+
 variable "key_name" {
   description = "EC2 key pair name for SSH access (the shared generated key)."
   type        = string

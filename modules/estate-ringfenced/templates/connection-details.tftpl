@@ -62,7 +62,9 @@ HOW THIS ESTATE IS SEPARATED
 %{ if linux_bastion_ip != "" && linux_bastion_ip != null ~}
 
   Via the bastion (it sits in a shared range, so it reaches every ring):
-    ssh -i "${ssh_key_path}" -J ubuntu@${linux_bastion_ip} ubuntu@<private-ip>
+    ssh -i "${ssh_key_path}" -J ubuntu@${linux_bastion_ip} <login>@<private-ip>
+    (<login> is each host's "login" above: ubuntu, or ec2-user on Amazon Linux,
+     RHEL and SLES)
 
   Or hop first:
     ssh -i "${ssh_key_path}" ubuntu@${linux_bastion_ip}

@@ -18,6 +18,14 @@ resource "random_string" "suffix" {
       error_message = "linux_hosts and windows_hosts share keys (${join(", ", setintersection(keys(var.linux_hosts), keys(var.windows_hosts)))}). Every host key is also its DNS record and Name, so keys must be unique across both maps."
     }
     precondition {
+      condition     = alltrue([for h in values(var.linux_hosts) : h.subnet == null || contains(local.subnet_names, coalesce(h.subnet, "-"))])
+      error_message = "linux_hosts subnet must be one of: ${join(", ", local.subnet_names)} (the tiers plus extra_subnets)."
+    }
+    precondition {
+      condition     = contains(local.subnet_names, var.windows_subnet) && contains(local.subnet_names, var.control_subnet)
+      error_message = "windows_subnet (${var.windows_subnet}) and control_subnet (${var.control_subnet}) must each be one of: ${join(", ", local.subnet_names)}."
+    }
+    precondition {
       condition     = length(setintersection(concat(keys(var.linux_hosts), keys(var.windows_hosts)), ["bastion", "winbastion", "ansible-control", "repo"])) == 0
       error_message = "Host keys bastion, winbastion, ansible-control and repo are reserved for the estate's own DNS records."
     }
@@ -93,9 +101,14 @@ module "network" {
   private_app_subnet_cidrs = var.private_app_subnet_cidrs
   private_eks_subnet_cidrs = var.private_eks_subnet_cidrs
   management_subnet_cidrs  = var.management_subnet_cidrs
+  extra_subnets            = var.extra_subnets
   map_public_ip_on_launch  = var.map_public_ip_on_launch
   enable_nat_gateway       = var.enable_nat_gateway
   single_nat_gateway       = var.single_nat_gateway
+
+  # Endpoints wait for the fixed DC addresses to be reserved (see the gate in
+  # modules/network). Resource-level graph, so no module-level cycle.
+  interface_endpoint_prerequisites = [for r in aws_ec2_subnet_cidr_reservation.dc : r.id]
 }
 
 #############################
@@ -186,7 +199,7 @@ module "ansible_control" {
   tags                = var.tags
   vpc_id              = module.network.vpc_id
   vpc_cidr            = module.network.vpc_cidr
-  subnet_id           = module.network.management_subnet_ids[0]
+  subnet_id           = local.tier_subnet_ids[local.control_tier][0]
   key_name            = module.keypair.key_name
   instance_type       = var.ansible_control_instance_type
   kms_key_id          = local.ebs_kms_key_id
@@ -214,7 +227,6 @@ module "bastion" {
   suffix                = local.stack_suffix
   tags                  = var.tags
   vpc_id                = module.network.vpc_id
-  vpc_cidr              = module.network.vpc_cidr
   subnet_id             = module.network.public_subnet_ids[0]
   key_name              = module.keypair.key_name
   instance_type         = var.bastion_instance_type
@@ -269,20 +281,30 @@ locals {
 locals {
   az_n = length(module.network.availability_zones)
 
-  # Subnet tiers by the names the Azure lab uses. Each list has one subnet per
-  # AZ, except management (one subnet, first AZ).
-  tier_subnet_ids = {
+  # Subnet tiers by the names the Azure lab uses, plus extra_subnets. Each list
+  # has one subnet per AZ, except management (one subnet, first AZ).
+  tier_subnet_ids = merge({
     "public"      = module.network.public_subnet_ids
     "private-app" = module.network.private_app_subnet_ids
     "private-k8s" = module.network.private_eks_subnet_ids
     "management"  = module.network.management_subnet_ids
-  }
-  tier_subnet_cidrs = {
+  }, module.network.extra_subnet_ids)
+  tier_subnet_cidrs = merge({
     "public"      = module.network.public_subnet_cidrs
     "private-app" = module.network.private_app_subnet_cidrs
     "private-k8s" = module.network.private_eks_subnet_cidrs
     "management"  = module.network.management_subnet_cidrs
-  }
+  }, module.network.extra_subnet_cidrs)
+
+  # Names a host, windows_subnet or control_subnet may use. Known at plan time
+  # (from the inputs, not from the network module), so the preconditions on
+  # random_string.suffix can check them before anything is evaluated. An
+  # unknown name falls back to the default tier below only so the expressions
+  # stay valid while those preconditions fail the plan.
+  subnet_names   = concat(["public", "private-app", "private-k8s", "management"], keys(var.extra_subnets))
+  windows_tier   = contains(local.subnet_names, var.windows_subnet) ? var.windows_subnet : "private-app"
+  control_tier   = contains(local.subnet_names, var.control_subnet) ? var.control_subnet : "management"
+  single_subnets = ["management"]
 
   # Placement depends only on the host itself, never on the other hosts: an
   # explicit zone ("1".."n"), or else a stable hash of the key. So adding or
@@ -293,19 +315,19 @@ locals {
   # valid; the precondition on local_file.connection_details fails the plan.
   linux_place = {
     for k, h in var.linux_hosts : k => {
-      tier = coalesce(h.subnet, "private-app")
+      tier = contains(local.subnet_names, coalesce(h.subnet, "private-app")) ? coalesce(h.subnet, "private-app") : "private-app"
       az   = h.zone != null ? min(tonumber(h.zone), local.az_n) - 1 : parseint(substr(md5(k), 0, 6), 16) % local.az_n
     }
   }
   windows_place = {
     for k, h in var.windows_hosts : k => {
-      tier = "private-app"
+      tier = local.windows_tier
       az   = h.zone != null ? min(tonumber(h.zone), local.az_n) - 1 : parseint(substr(md5(k), 0, 6), 16) % local.az_n
     }
   }
   # Index into the tier's subnet list: management has a single subnet.
-  linux_subnet_index   = { for k, p in local.linux_place : k => p.tier == "management" ? 0 : p.az }
-  windows_subnet_index = { for k, p in local.windows_place : k => p.az }
+  linux_subnet_index   = { for k, p in local.linux_place : k => contains(local.single_subnets, p.tier) ? 0 : p.az }
+  windows_subnet_index = { for k, p in local.windows_place : k => contains(local.single_subnets, p.tier) ? 0 : p.az }
 
   # Domain controllers always get a fixed IP (Microsoft's guidance, and the
   # Azure lab's design): the host's own private_ip, or host number
@@ -316,7 +338,7 @@ locals {
   windows_private_ip = {
     for k, h in var.windows_hosts : k => (
       contains(local.dc_roles, h.role) && h.private_ip == null
-      ? cidrhost(local.tier_subnet_cidrs["private-app"][local.windows_subnet_index[k]], var.dc_ip_host_numbers[h.role])
+      ? cidrhost(local.tier_subnet_cidrs[local.windows_tier][local.windows_subnet_index[k]], var.dc_ip_host_numbers[h.role])
       : h.private_ip
     )
   }
@@ -333,7 +355,7 @@ locals {
         az    = local.windows_subnet_index[k]
         block = floor(var.dc_ip_host_numbers[h.role] / 8)
       } if contains(local.dc_roles, h.role) && h.private_ip == null
-    ]) : "private-app-${r.az}-${r.block}" => r
+    ]) : "${local.windows_tier}-${r.az}-${r.block}" => r
   }
 
   # Every compute module reads its subnet IDs through this map. Referencing
@@ -383,7 +405,7 @@ locals {
   windows_resolved = {
     for k, h in var.windows_hosts : k => {
       role          = h.role
-      subnet_id     = local.placed_subnet_ids["private-app"][local.windows_subnet_index[k]]
+      subnet_id     = local.placed_subnet_ids[local.windows_tier][local.windows_subnet_index[k]]
       instance_type = h.size
       private_ip    = local.windows_private_ip[k]
       tags          = h.tags
@@ -402,8 +424,8 @@ locals {
 resource "aws_ec2_subnet_cidr_reservation" "dc" {
   for_each = local.dc_reservations
 
-  subnet_id        = local.tier_subnet_ids["private-app"][each.value.az]
-  cidr_block       = cidrsubnet(local.tier_subnet_cidrs["private-app"][each.value.az], 29 - tonumber(split("/", local.tier_subnet_cidrs["private-app"][each.value.az])[1]), each.value.block)
+  subnet_id        = local.tier_subnet_ids[local.windows_tier][each.value.az]
+  cidr_block       = cidrsubnet(local.tier_subnet_cidrs[local.windows_tier][each.value.az], 29 - tonumber(split("/", local.tier_subnet_cidrs[local.windows_tier][each.value.az])[1]), each.value.block)
   reservation_type = "explicit"
   description      = "${var.base_name}-${local.stack_suffix}: fixed domain-controller addresses (dc_ip_host_numbers)"
 }
@@ -630,7 +652,7 @@ locals {
       name        = "${var.base_name}-ansible-control-${local.stack_suffix}"
       tags        = merge(var.tags, { Name = "${var.base_name}-ansible-control-${local.stack_suffix}", Role = "ansible-control" })
       instance_id = module.ansible_control[0].instance_id
-      subnet_id   = module.network.management_subnet_ids[0]
+      subnet_id   = local.tier_subnet_ids[local.control_tier][0]
       az          = ""
       private_ip  = module.ansible_control[0].private_ip
       public_ip   = ""
@@ -728,7 +750,7 @@ resource "local_file" "connection_details" {
     precondition {
       condition = alltrue(concat(
         [for k, h in var.linux_hosts : h.private_ip == null || cidrhost("${coalesce(h.private_ip, "0.0.0.0")}/${split("/", local.tier_subnet_cidrs[local.linux_place[k].tier][local.linux_subnet_index[k]])[1]}", 0) == cidrhost(local.tier_subnet_cidrs[local.linux_place[k].tier][local.linux_subnet_index[k]], 0)],
-        [for k, ip in local.windows_private_ip : ip == null || cidrhost("${coalesce(ip, "0.0.0.0")}/${split("/", local.tier_subnet_cidrs["private-app"][local.windows_subnet_index[k]])[1]}", 0) == cidrhost(local.tier_subnet_cidrs["private-app"][local.windows_subnet_index[k]], 0)],
+        [for k, ip in local.windows_private_ip : ip == null || cidrhost("${coalesce(ip, "0.0.0.0")}/${split("/", local.tier_subnet_cidrs[local.windows_tier][local.windows_subnet_index[k]])[1]}", 0) == cidrhost(local.tier_subnet_cidrs[local.windows_tier][local.windows_subnet_index[k]], 0)],
       ))
       error_message = "A host's private_ip is outside the subnet it lands in (its subnet tier in its zone). Pick an address inside that subnet, or set zone so the host lands in the subnet that contains it."
     }

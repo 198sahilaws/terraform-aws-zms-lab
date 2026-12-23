@@ -1,9 +1,10 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # ZMS AWS Lab
 #
-# LAYOUT NOTE. Terraform is run from examples/adds, examples/web-app and
-# examples/custom — each is its own root module with its own state, its own
-# terraform.tfvars, its own generated .pem and its own connection-details.txt.
+# LAYOUT NOTE. Terraform is run from a directory under examples/ (adds,
+# web-app, web-app-adds, multi-environment-ring-fencing) — each is its own
+# root module with its own state, its own terraform.tfvars, its own generated
+# .pem and its own connection-details.txt.
 #
 # The Terraform patterns below deliberately have NO leading slash, so git
 # applies them at EVERY depth: `*.tfstate` catches examples/web-app/

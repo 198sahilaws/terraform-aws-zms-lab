@@ -14,7 +14,19 @@
 #   middleware  Role=middleware  Service Desk business logic, :8091
 #                                (playbooks/servicedesk-middleware.yml)
 #   bastion                    Ubuntu, SSH from bastion_allowed_cidrs
-#   ansible-control            private, management subnet
+#   ansible-control            private, ansible-management subnet
+#
+# Subnets (default VPC 10.191.0.0/16; one /24 per AZ, AZ n at +n-1), the same
+# layout as the Azure lab's web-app:
+#   public              .0, .1     bastion, NAT gateway
+#   private-app         .10, .11   web, middleware, db
+#   client              .40, .41   client
+#   infra               .50, .51   infrastructure services (nothing placed yet)
+#   ansible-management  .60, .61   Ansible control node (first AZ)
+# plus the private-k8s (.20) and management (.30) tiers every estate has;
+# nothing is placed in them here. Every private subnet routes through the NAT
+# gateway and every host security group admits the whole VPC, so the client
+# still reaches the web tier and the control node still reaches every host.
 #
 # The three tiers are web / middleware / db. The client host is a load
 # generator, not a tier. Only the middleware host holds DB credentials; the
@@ -25,7 +37,8 @@
 #     web-app example. That map IS the machine count and the Role tag, and the
 #     Role tag is what selects the Ansible playbook that targets each host.
 #     Changing it changes the deployment's identity, so if you need a different
-#     shape use ../custom instead of editing this.
+#     shape copy this directory instead (README, Building your own shape), or
+#     use ../web-app-adds for the same stack on another distro.
 #   * No other distro and no Windows hosts, so no AD forest.
 #   * The Windows bastion is off; the Ubuntu (SSH) bastion is on.
 #
@@ -48,6 +61,23 @@ module "naming" {
 locals {
   az_count         = length(var.availability_zones) > 0 ? length(var.availability_zones) : 2
   zone_by_position = [for i in range(4) : tostring(i % local.az_count + 1)]
+
+  # /24 offsets of the first AZ's subnet (AZ n gets offset + n - 1), next to
+  # the tiers at .0, .10, .20 and .30, unless explicit CIDRs are given.
+  extra_subnets = {
+    client = {
+      offset = length(var.client_subnet_cidrs) == 0 ? 40 : null
+      cidrs  = length(var.client_subnet_cidrs) == 0 ? null : var.client_subnet_cidrs
+    }
+    infra = {
+      offset = length(var.infra_subnet_cidrs) == 0 ? 50 : null
+      cidrs  = length(var.infra_subnet_cidrs) == 0 ? null : var.infra_subnet_cidrs
+    }
+    "ansible-management" = {
+      offset = length(var.ansible_management_subnet_cidrs) == 0 ? 60 : null
+      cidrs  = length(var.ansible_management_subnet_cidrs) == 0 ? null : var.ansible_management_subnet_cidrs
+    }
+  }
 }
 
 module "estate" {
@@ -65,9 +95,14 @@ module "estate" {
   linux_hosts = {
     web        = { distro = "ubuntu", role = "web", zone = local.zone_by_position[0] }
     db         = { distro = "ubuntu", role = "db", zone = local.zone_by_position[1] }
-    client     = { distro = "ubuntu", role = "client", zone = local.zone_by_position[2] }
+    client     = { distro = "ubuntu", role = "client", zone = local.zone_by_position[2], subnet = "client" }
     middleware = { distro = "ubuntu", role = "middleware", zone = local.zone_by_position[3] }
   }
+
+  # The client and the control node each in a subnet of their own, and an
+  # empty infra subnet, as in the Azure lab's web-app.
+  extra_subnets  = local.extra_subnets
+  control_subnet = "ansible-management"
 
   enable_linux_bastion   = true
   enable_windows_bastion = false

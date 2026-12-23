@@ -78,6 +78,27 @@ variable "management_subnet_cidrs" {
   default     = []
 }
 
+variable "extra_subnets" {
+  description = "Private subnets beyond the four tiers, keyed by name: { client = { offset = 40 } } (see modules/network). One per AZ, routed through the NAT gateway like private-app; hosts, the Windows hosts (windows_subnet) and the control node (control_subnet) can be placed in them. Same input as the Azure lab's estate, with cidrs (one per AZ) in place of Azure's single cidr."
+  type = map(object({
+    offset = optional(number)
+    cidrs  = optional(list(string))
+  }))
+  default = {}
+}
+
+variable "windows_subnet" {
+  description = "Subnet for every Windows workload (windows_hosts): private-app (default), management, private-k8s, public, or an extra_subnets name. dc, adc and rodc take their fixed IPs (.10, .11, .12) and /29 reservations from it. Changing it REPLACES every Windows host."
+  type        = string
+  default     = "private-app"
+}
+
+variable "control_subnet" {
+  description = "Subnet for the Ansible control node: management (default) or another tier or extra_subnets name (web-app-adds uses its ansible-management subnet). The node goes in that subnet's first AZ. Changing it REPLACES the control node; nothing addresses it by IP, so Ansible keeps working."
+  type        = string
+  default     = "management"
+}
+
 variable "map_public_ip_on_launch" {
   description = "Whether public subnets auto-assign public IPs."
   type        = bool
@@ -113,7 +134,7 @@ variable "ad_domain_name" {
 }
 
 variable "publish_ad_domain" {
-  description = "Tag every Windows host with ADDomain = ad_domain_name and ADNetBIOS = ad_netbios_name, so the Ansible AD plays build and join that forest instead of their built-in default (safemarch.local). Off by default (no ADDomain / ADNetBIOS tags); examples/adds and examples/custom turn it on."
+  description = "Tag every Windows host with ADDomain = ad_domain_name and ADNetBIOS = ad_netbios_name, so the Ansible AD plays build and join that forest instead of their built-in default (safemarch.local). Off by default (no ADDomain / ADNetBIOS tags); examples/adds and examples/web-app-adds turn it on."
   type        = bool
   default     = false
 }
@@ -238,6 +259,7 @@ variable "linux_hosts" {
                    the AZ never changes when other hosts come and go.
       private_ip : optional fixed private IP inside the host's subnet
       subnet     : private-app (default) | private-k8s | management | public
+                   | an extra_subnets name
       tags       : optional extra tags (the contract tags always win)
   EOT
   type = map(object({
@@ -272,10 +294,9 @@ variable "linux_hosts" {
     condition     = alltrue([for h in values(var.linux_hosts) : contains(["db", "web", "middleware", "fileshare", "client"], h.role)])
     error_message = "Allowed Linux roles are: db, web, middleware, fileshare, client (lowercase, used verbatim as an Ansible group name)."
   }
-  validation {
-    condition     = alltrue([for h in values(var.linux_hosts) : h.subnet == null || contains(["private-app", "private-k8s", "management", "public"], coalesce(h.subnet, "-"))])
-    error_message = "linux_hosts subnet must be private-app (default), private-k8s, management or public."
-  }
+  # Whether subnet names an existing tier or extra_subnets entry is checked by
+  # a precondition in main.tf (a validation cannot read extra_subnets on
+  # Terraform < 1.9).
   validation {
     condition     = alltrue([for h in values(var.linux_hosts) : h.zone == null || can(regex("^[1-9]$", coalesce(h.zone, "-")))])
     error_message = "linux_hosts zone must be \"1\" to \"9\" (the n-th availability zone of this estate)."
@@ -290,7 +311,8 @@ variable "windows_hosts" {
   description = <<-EOT
     Windows workloads, keyed by a stable host key (Azure lab decision 6). Keys
     are at most 8 characters, as in the Azure lab, and distinct from
-    linux_hosts keys. Every Windows host goes in the private-app subnets.
+    linux_hosts keys. Every Windows host goes in windows_subnet (default
+    private-app).
 
       role       : dc (forest root) | adc (additional writable DC) | rodc |
                    fileshare | web | client -> Role tag and the role_<value>

@@ -7,11 +7,12 @@ workloads, a Route 53 private zone, KMS-encrypted storage, and a dedicated
 **Ansible control node** for push-based software management.
 
 Every meaningful value is driven by an input variable with a documented default.
-The stack is deployable with **only `terraform.tfvars` edits** — no source changes
-are needed to customise names, tags, sizes, CIDRs, instances, or the control plane.
+Every example is deployable with **only `terraform.tfvars` edits** — names, tags,
+sizes, CIDRs, distros and the control plane. A different machine list is one edit
+to the host maps in a copy of an example's `main.tf`.
 
-The estate is composed **once**, in `modules/estate/`, and consumed by three
-interchangeable root modules under `examples/`. Pick the one that matches the
+The estate is composed **once**, in `modules/estate/`, and consumed by four
+interchangeable root modules under `examples/`, the same four as the Azure lab. Pick the one that matches the
 lab you want and run Terraform from that directory — see
 **[Examples](#examples)**.
 
@@ -40,10 +41,10 @@ lab you want and run Terraform from that directory — see
 19. [Secrets](#secrets)
 20. [Ansible control node & software management](#ansible-control-node--software-management)
 21. [Connecting to instances](#connecting-to-instances)
-22. [Root input variables](#root-input-variables)
-23. [Root outputs](#root-outputs)
+22. [Estate input variables](#estate-input-variables)
+23. [Estate outputs](#estate-outputs)
 24. [Per-module inputs](#per-module-inputs)
-25. [Customisation recipes](#customisation-recipes)
+25. [Building your own shape](#building-your-own-shape)
 26. [Bring-up & apply order](#bring-up--apply-order)
 27. [Tear-down](#tear-down)
 28. [Validation & known limitations](#validation--known-limitations)
@@ -62,13 +63,16 @@ its own state file, its own `terraform.tfvars`, and its own generated `.pem`. Ru
 | Deployment | Machines | Bastion | Use it when |
 |---|---|---|---|
 | [`examples/adds`](examples/adds) | 1 forest-root DC + 1 additional writable DC + 1 RODC + 1 domain-joined client + 1 domain-joined SMB file server | Windows (RDP) | You want an Active Directory forest to test against |
-| [`examples/web-app`](examples/web-app) | 1 Ubuntu web + 1 Ubuntu middleware + 1 Ubuntu DB + 1 Ubuntu client | Ubuntu (SSH) | You want a genuine three-tier Linux stack (web → middleware → db) |
-| [`examples/multi-environment-ring-fencing`](examples/multi-environment-ring-fencing) | That same four-host stack replicated into 2–3 isolated rings (prod/uat/dev), plus one shared bastion and control node — 14 instances at three rings | Ubuntu (SSH), shared | You want to see environment isolation, and to prove it holds |
-| [`examples/custom`](examples/custom) | Whatever you configure | Either, both, or neither | You want full control — this is the pre-split behaviour |
+| [`examples/web-app`](examples/web-app) | 1 Ubuntu web + 1 Ubuntu middleware + 1 Ubuntu DB + 1 Ubuntu client; the client and the control node each in a subnet of their own | Ubuntu (SSH) | You want a genuine three-tier Linux stack (web → middleware → db) |
+| [`examples/multi-environment-ring-fencing`](examples/multi-environment-ring-fencing) | That same four-host stack replicated into 2–3 isolated rings (prod/uat/dev), each tier on the distro `tier_os` gives it (Ubuntu by default, the same in every ring), plus one shared bastion and control node — 14 instances at three rings | Ubuntu (SSH), shared | You want to see environment isolation, and to prove it holds |
+| [`examples/web-app-adds`](examples/web-app-adds) | The `web-app` stack on Amazon Linux, Ubuntu, RHEL or SLES (one distro for all four tiers, or per tier) + a forest-root DC + an RODC; client, DCs and control node each in a subnet of their own | Windows (RDP) in the example tfvars; `bastion_type` picks linux, windows, both or none | You want the Service Desk and an AD forest together, or a tier on another distro |
 
 Every deployment also builds the shared infrastructure: VPC with four subnet
 tiers, NAT, Route 53 private zone, KMS key, IAM, the consolidated Secrets Manager
-secret, and the **Ansible control node**. `multi-environment-ring-fencing` is the
+secret, and the **Ansible control node**. `web-app` and `web-app-adds` add three
+private subnets of their own (`extra_subnets`): `client` (the client), `infra` (the
+DCs in web-app-adds; empty in web-app) and `ansible-management` (the control node),
+as in the Azure lab; see [Extra subnets](#extra-subnets). `multi-environment-ring-fencing` is the
 one exception to the subnet layout: it composes `modules/estate-ringfenced` and
 `modules/network-ringfence`, which carve the VPC into a shared admin `/20` plus
 one `/20` per ring instead of four tier-per-AZ subnets.
@@ -84,29 +88,20 @@ terraform init && terraform apply
 
 ### Fixed vs. exposed
 
-`adds`, `web-app` and `multi-environment-ring-fencing` **hardcode the estate's
-shape** — the machine list, the role
+Every example **hardcodes the estate's shape** — the machine list, the role
 of each machine, which bastion exists — and expose only what legitimately varies
 per operator: region, CIDRs, AZs, admin CIDRs, instance sizes, credentials, and
 the Ansible repo settings. That is the point of them: the shape is the
 deployment's identity, and it is checked into git rather than living in an
 un-versioned `terraform.tfvars`.
 
-If you need a different shape, use `examples/custom` — do not edit the fixed
-ones. `custom` mirrors 65 of the estate module's 67 inputs — all but `base_name`,
-which `modules/naming` composes, and `publish_ad_domain`, which `custom` always
-sets — and adds five of its own (`name_prefix`, `environment`, `project`,
-`owner`, `cost_center`) to feed that module: 70 variables in total. Hosts are
-described by `linux_hosts` and `windows_hosts`, the same shape as the Azure lab
-(see [Servers, host keys & AZ placement](#servers-host-keys--az-placement)); a
-`terraform.tfvars` written for the old per-distro role lists has to be converted.
-
-The mirror is **hand-maintained**. A new estate input has to be copied into
-`examples/custom/variables.tf` and threaded through its `main.tf` by hand or
-it is simply unreachable from `custom`, with no error to tell you so. That is how
-`servicedesk_db_password` was missed on its first pass: Ansible read a key
-Terraform never wrote, the lookup resolved to `''`, and the app account quietly
-shared the MySQL root password.
+If you need a different shape, copy the closest example to a new directory under
+`examples/` and edit its host maps: the estate module takes any `linux_hosts` /
+`windows_hosts` (see [Building your own shape](#building-your-own-shape)). There
+is no catch-all deployment any more. `examples/custom`, which mirrored every
+estate input by hand, was removed, as the Azure lab removed its own: a mirror
+that silently drops any input nobody remembered to copy is worse than editing
+one explicit `main.tf`.
 
 ### Why two writable DCs need two different roles
 
@@ -231,10 +226,10 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
 │   ├── web-app/                #   Ubuntu web + middleware + db + client, Ubuntu bastion
 │   ├── multi-environment-ring-fencing/
 │   │                           #   that stack x 2-3 isolated rings + shared admin plane
-│   └── custom/                 #   every knob exposed (the pre-split root)
-│       ├── main.tf             #   naming + estate call
-│       ├── variables.tf        #   mirrors modules/estate/variables.tf + naming inputs
-│       ├── outputs.tf          #   passthrough of the estate outputs
+│   └── web-app-adds/           #   that stack on any distro + dc + rodc, extra subnets
+│       ├── main.tf             #   naming + estate call (the fixed shape)
+│       ├── variables.tf        #   operator inputs: distro, sizes, CIDRs, forest
+│       ├── outputs.tf          #   estate outputs + AD checks + quick_reference
 │       ├── providers.tf        #   AWS provider + default_tags
 │       ├── versions.tf         #   required_version, providers, local backend
 │       ├── terraform.tfvars.example     # shape, sizes, CIDRs -- no passwords
@@ -246,17 +241,18 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
 └── modules/
     ├── estate/                 # composes everything below into one estate
     │   ├── main.tf             #   KMS key, random suffix, all module wiring
-    │   ├── variables.tf        #   the 73 estate inputs
-    │   ├── outputs.tf          #   51 outputs
+    │   ├── variables.tf        #   the 70 estate inputs
+    │   ├── outputs.tf          #   56 outputs
     │   └── templates/          #   connection-details.tftpl
-    ├── estate-ringfenced/      # sibling of estate/: one compute-ubuntu per environment ring
+    ├── estate-ringfenced/      # sibling of estate/: per ring, one compute module per distro tier_os uses
     ├── naming/                 # standardised names + merged tags (locals only, no resources)
-    ├── network/                # VPC, IGW, NAT GWs, 4 subnet tiers, route tables, VPC endpoints
+    ├── network/                # VPC, IGW, NAT GWs, 4 subnet tiers + extra_subnets, route tables, VPC endpoints
     ├── network-ringfence/      # sibling of network/: shared /20 + one /20 per ring, /24 per tier
     ├── dns/                    # Route 53 private hosted zone + dynamic A records
     ├── keypair/                # TLS key pair + aws_key_pair + local .pem (+ optional SSM)
     ├── deployment/             # instance IAM role/profile (SSM core + optional S3 read)
     ├── secrets/                # one consolidated Secrets Manager secret (JSON)
+    ├── windows-credential/     # Windows admin password secret + Windows-only instance role
     ├── ansible-control/        # private Ansible control node + cloud-init.yaml
     ├── bastion/                # Ubuntu bastion (SSH entry point)
     ├── bastion-windows/        # Windows bastion (RDP entry point)
@@ -350,12 +346,14 @@ cp secrets.auto.tfvars.example secrets.auto.tfvars
 #   terraform.tfvars:     bastion_allowed_cidrs  = ["YOUR.ADMIN.IP/32"]
 #   secrets.auto.tfvars:  mysql_root_password, servicedesk_db_password
 
-# ...or full control
-cd examples/custom
-cp terraform.tfvars.example terraform.tfvars
-cp secrets.auto.tfvars.example secrets.auto.tfvars   # windows_admin_password is always required
-# The shape it ships with is a cheap smoke test and does not run the Service Desk.
-# Section 6b of that file has a ready-made Service Desk host map — uncomment it.
+# ...or the Service Desk on the distro of your choice plus an AD forest
+cd examples/web-app-adds
+cp terraform.tfvars.example terraform.tfvars        # section 4: linux_distro / tier_os
+cp secrets.auto.tfvars.example secrets.auto.tfvars
+# Minimum edits:
+#   terraform.tfvars:     bastion_allowed_cidrs  = ["YOUR.ADMIN.IP/32"]
+#   secrets.auto.tfvars:  windows_admin_password, dsrm_password,
+#                         mysql_root_password, servicedesk_db_password
 
 terraform init
 terraform plan
@@ -376,7 +374,7 @@ deployment's `versions.tf`, path `terraform.tfstate`). No bucket or lock table i
 required.
 
 **Each deployment has its own independent state file**, in its own directory.
-That is what lets `adds`, `web-app` and `custom` be applied and destroyed without
+That is what lets `adds`, `web-app`, `web-app-adds` and the ring fence be applied and destroyed without
 touching one another — there is no shared state and no workspace juggling.
 
 ```bash
@@ -421,11 +419,11 @@ so neither `var.tags` nor anything else can change them.
 | Linux bastion | `Role=bastion` (no `OS`) |
 | Windows bastion | `OS=bastion`, `Role=bastion` |
 | Ring-fencing | `AppEnv=<ring>` on ring hosts, `AppEnv=shared` on the control node and bastion |
-| Subnets | `Tier=public\|private-app\|private-k8s\|management` (ring tiers in ring-fencing) |
+| Subnets | `Tier=public\|private-app\|private-k8s\|management`, or the `extra_subnets` name (`client`, `infra`, `ansible-management` in web-app-adds; ring tiers in ring-fencing) |
 
 AWS-only differences: `Name` (how EC2 shows a resource name; Azure keeps it in the
 resource itself), `Distro=amazon` (no Azure counterpart) and the EKS subnet-discovery
-tags. `examples/adds` and `examples/custom` set `publish_ad_domain = true`, so
+tags. `examples/adds` and `examples/web-app-adds` set `publish_ad_domain = true`, so
 their Windows hosts carry `ADDomain` / `ADNetBIOS` from `ad_domain_name` (default
 `safemarch.local`) and `ad_netbios_name` (default: derived, `SAFEMARCH`).
 
@@ -501,9 +499,25 @@ any process on the host. Now (`modules/windows-credential`):
 On an existing estate the change stops and starts every Windows instance once
 (new `user_data`) and swaps its instance profile in place. The script runs at
 first boot only, so existing accounts are untouched; a rebuilt host reads the
-secret. Changing `windows_admin_password` later updates the secret and the
-consolidated Ansible secret, not running hosts:
-`playbooks/windows-reset-admin.yml` in the Ansible repo pushes it to them.
+secret.
+
+### Changing the Windows admin password later
+
+`terraform apply` with a new `windows_admin_password` updates both secrets but
+**no running host**: the first-boot script never runs again. Ansible then logs
+in with the new password, every Windows host rejects it, and every Windows play
+fails. Push the change with the old password still working:
+
+1. `terraform apply` (updates the secrets).
+2. On the Ansible control node, run `playbooks/windows-reset-admin.yml` with the
+   **old** password as the connection password, domain controllers first. The
+   exact commands are in the Ansible repo's README, "Changing the Windows admin
+   password".
+3. The Windows bastion (`OS=bastion`) is outside the Ansible inventory: change
+   its password by hand over RDP, or replace it so first boot reads the secret.
+
+A host rebuilt after step 1 (`-replace`, or a new host) picks up the new
+password at first boot and needs nothing else.
 
 ---
 
@@ -529,7 +543,41 @@ the shared block or another ring.
 
 The EKS subnets carry `kubernetes.io/role/internal-elb = 1` (and the public subnets
 `kubernetes.io/role/elb = 1`) for future cluster use. The **management** subnet is a
-single subnet in the first AZ and hosts the Ansible control node.
+single subnet in the first AZ and hosts the Ansible control node unless the estate
+sets `control_subnet`.
+
+### Extra subnets
+
+`extra_subnets` adds private subnets beyond the four tiers, keyed by name, the same
+input as the Azure lab's estate. Each is **one subnet per AZ**, like private-app,
+routed through that AZ's NAT gateway and tagged `Tier=<name>`. Give each entry
+either an `offset` (the first AZ's /24; AZ n gets offset + n - 1) or `cidrs` (one
+per AZ):
+
+```hcl
+extra_subnets = {
+  client               = { offset = 40 }   # 10.x.40.0/24, 10.x.41.0/24
+  infra                = { offset = 50 }
+  "ansible-management" = { offset = 60 }
+}
+windows_subnet = "infra"              # every Windows host; DCs take .10/.11/.12 there
+control_subnet = "ansible-management" # the control node (first AZ)
+```
+
+A Linux host lands in one through its `subnet` field. The plan fails before
+anything is built if a name is unknown, a block overlaps another subnet or lies
+outside the VPC, or `cidrs` does not list one block per AZ. The workload security
+groups admit the whole VPC CIDR, so a host in an extra subnet reaches, and is
+reached from, every other host exactly as before. `examples/web-app` and
+`examples/web-app-adds` use the three subnets above (web-app keeps `infra` empty);
+`adds` and the ring fence use none.
+
+**Moving an existing `web-app` estate to this layout replaces two instances**: the
+client (it moves into the `client` subnet of the same AZ) and the Ansible control
+node (into `ansible-management`). Nothing addresses either by IP: the client finds
+the web tier through the inventory, and the control node is reached through SSM or
+the bastion, so the next converge rebuilds both from scratch. web, middleware and
+db, and their data, are untouched.
 
 ### Routing & outbound connectivity
 
@@ -571,7 +619,7 @@ estate with a `dc`. Moving an existing `adds` estate to the new default deletes 
 zone and records.
 
 **Default AD forest: `safemarch.local`** (NetBIOS `SAFEMARCH`), as in the Azure lab,
-in `examples/adds`, `examples/custom`, the estate module and the Ansible fallback.
+in `examples/adds`, `examples/web-app-adds`, the estate module and the Ansible fallback.
 The lab built `alcor.co.in` before. To keep an existing forest, set
 `ad_domain_name = "alcor.co.in"` in that estate's `terraform.tfvars`; otherwise the
 next apply retags the Windows hosts and Ansible builds `safemarch.local`.
@@ -644,7 +692,7 @@ windows_hosts = {
 | `size` | optional | optional | instance type; default `<distro>_instance_type` / `windows_instance_type` |
 | `zone` | optional | optional | `"1"`..`"n"`, the n-th AZ of the estate. Unset: a stable hash of the key picks the AZ |
 | `private_ip` | optional | optional (DCs always fixed) | fixed private IP inside the host's subnet |
-| `subnet` | `private-app` (default), `private-k8s`, `management`, `public` | always `private-app` | subnet tier |
+| `subnet` | `private-app` (default), `private-k8s`, `management`, `public`, or an `extra_subnets` name | `windows_subnet` (default `private-app`) for every Windows host | subnet tier |
 | `tags` | optional | optional | extra tags; the contract tags always win |
 
 Key rules, enforced at plan time: Linux keys 1-23 characters, Windows keys 1-8 (as
@@ -672,29 +720,29 @@ tag **verbatim**, so the casing is load-bearing: `Role=Middleware` yields
 `role_Middleware`, which matches no playbook and fails with a bare "no hosts
 matched".
 
-Adding a **Linux** role means editing the allow-list in seven files, one
+Adding a **Linux** role means editing the allow-list in six files, one
 `contains([...])` each: `modules/estate/variables.tf`,
-`modules/estate-ringfenced/variables.tf` (the `tiers` variable),
-`examples/custom/variables.tf` (a hand-maintained mirror), and each of
+`modules/estate-ringfenced/variables.tf` (the `tiers` variable), and each of
 `modules/compute-{amazonlinux,ubuntu,sles,rhel}/variables.tf`. Grep for the
 literal `["db", "web", "middleware", "fileshare", "client"]` and change every
-hit. A **Windows** role is in three: `modules/estate/variables.tf`,
-`examples/custom/variables.tf` and `modules/compute-windows/variables.tf`.
+hit. A **Windows** role is in two: `modules/estate/variables.tf` and
+`modules/compute-windows/variables.tf`.
 
 **Moving an estate built with the old role lists.** The fixed examples (`adds`,
 `web-app`, `multi-environment-ring-fencing`) ship `moved` blocks, so their first
 plan after the switch shows "has moved to" lines and in-place renames (Name tags,
 DNS records) instead of replacements; `adds` additionally replaces its three DCs
-to give them fixed IPs (below). In
-`custom` the new keys are your own, so Terraform cannot work out the mapping:
-rebuild, or `terraform state mv` each instance to its new key and set `zone` to
-the AZ it is in now (the tfvars example shows the commands).
+to give them fixed IPs (below). An estate built from the removed
+`examples/custom` has keys of its own, so Terraform cannot work out the mapping:
+rebuild it from an example, or `terraform state mv` each instance to its new key
+and set `zone` to the AZ it is in now.
 
 **The workload security groups are not per-port, and there are no SG-to-SG
 rules.** Each distro gets one SG whose single ingress rule is `from_port = 0`,
 `to_port = 0`, `protocol = "-1"` — *everything* — sourced from CIDRs:
-`[vpc_cidr]` for Amazon Linux, SLES, RHEL and Windows, and `[vpc_cidr] +
-trusted_cidrs` for Ubuntu, the one family that takes extra ranges. Non-VPC
+`[vpc_cidr] + trusted_cidrs` for Amazon Linux, Ubuntu, SLES and RHEL (`trusted_cidrs`
+is empty everywhere except the ring fence, which narrows `vpc_cidr` to one ring and
+re-admits the shared admin plane through it), and `[vpc_cidr]` for Windows. Non-VPC
 inbound is still dropped by the default deny, and the bastions are deliberately
 *not* in these groups: they keep their own admin-CIDR-locked SGs.
 
@@ -736,7 +784,9 @@ others → `ec2-user`), since `Role` no longer encodes the OS flavor.
 
 `dc`, `adc` and `rodc` always get a fixed private IP, as in the Azure lab and as
 Microsoft recommends for domain controllers: the host's own `private_ip`, or host
-number `dc_ip_host_numbers[role]` in its subnet (default `.10`, `.11`, `.12`).
+number `dc_ip_host_numbers[role]` in its subnet (default `.10`, `.11`, `.12`), the
+`windows_subnet` of its AZ (private-app unless the example sets it; `infra` in
+web-app-adds).
 Read them back with `terraform output domain_controller_ips` (and
 `dc_private_ip` for the forest root).
 
@@ -964,7 +1014,12 @@ requires. On Linux/macOS the equivalent is `chmod 600 <key_name>.pem`.
 
 ---
 
-## Root input variables
+## Estate input variables
+
+The inputs of `modules/estate`, which every example except the ring fence calls
+(the naming rows are `modules/naming`'s). An example exposes only some of them as
+its own variables and fixes the rest in its `main.tf`; a new example of your own
+can pass any of them.
 
 ### Naming & tagging
 
@@ -991,7 +1046,10 @@ requires. On Linux/macOS the equivalent is `chmod 600 <key_name>.pem`.
 | `management_subnet_cidrs` | list(string) | `[]` | Override management CIDRs. |
 | `map_public_ip_on_launch` | bool | `true` | Public subnet auto-IP. |
 | `enable_nat_gateway` | bool | `true` | Create NAT GWs + private routes. |
-| `single_nat_gateway` | bool | `false` | One shared NAT instead of per-AZ. |
+| `single_nat_gateway` | bool | `false` | One shared NAT instead of per-AZ (every example sets `true`). |
+| `extra_subnets` | map(object) | `{}` | Private subnets beyond the tiers, `{ name = { offset = n } }` or `{ cidrs = [...] }`; see [Extra subnets](#extra-subnets). |
+| `windows_subnet` | string | `private-app` | Subnet of every Windows host (a tier or `extra_subnets` name). |
+| `control_subnet` | string | `management` | Subnet of the Ansible control node (a tier or `extra_subnets` name). |
 
 ### DNS, keys, encryption
 
@@ -1010,8 +1068,8 @@ requires. On Linux/macOS the equivalent is `chmod 600 <key_name>.pem`.
 | `bastion_instance_type` | string | `t3.micro` | Bastion size. |
 | `bastion_allowed_cidrs` | list(string) | — (**required**) | SSH source CIDRs (≥1); `0.0.0.0/0` allowed but discouraged. |
 | `windows_bastion_winrm` | bool | `true` | WinRM HTTPS (5986) on the Windows bastion, from the control node only, for the flow tests. |
-| `linux_hosts` | map(object) | `{}` (estate); smoke shape (`custom`) | Linux servers keyed by host key; see [Servers, host keys & AZ placement](#servers-host-keys--az-placement). |
-| `windows_hosts` | map(object) | `{}` (estate); `dc` + `win-web` (`custom`) | Windows servers keyed by host key (≤8 characters); exactly one `dc`, at most one `adc` and one `rodc`. |
+| `linux_hosts` | map(object) | `{}` | Linux servers keyed by host key; see [Servers, host keys & AZ placement](#servers-host-keys--az-placement). |
+| `windows_hosts` | map(object) | `{}` | Windows servers keyed by host key (≤8 characters); exactly one `dc`, at most one `adc` and one `rodc`. |
 | `dc_ip_host_numbers` | map(number) | `{dc=10, adc=11, rodc=12}` | Host number of each DC's fixed IP in its subnet; see [Fixed domain-controller IPs](#fixed-domain-controller-ips). |
 | `amazon_linux_instance_type` | string | `t3.medium` | Default size for `amazon` hosts without `size`. There is **no** single `linux_instance_type`; each family has its own default. |
 | `ubuntu_instance_type` | string | `t3.medium` | Default size for `ubuntu` hosts. |
@@ -1044,12 +1102,13 @@ so the `role_<value>` groups match the control-repo playbooks.
 
 ---
 
-## Root outputs
+## Estate outputs
 
 **Networking** — `vpc_id`, `vpc_cidr`, `availability_zones`, `public_subnet_ids`,
 `public_subnet_cidrs`, `private_app_subnet_ids`, `private_app_subnet_cidrs`,
 `private_eks_subnet_ids`, `private_eks_subnet_cidrs`, `management_subnet_ids`,
-`management_subnet_cidrs`, `subnet_availability_zones`, `nat_gateway_ids`,
+`management_subnet_cidrs`, `extra_subnet_ids`, `extra_subnet_cidrs`,
+`subnet_availability_zones`, `nat_gateway_ids`,
 `nat_eip_ids`, `public_route_table_id`, `private_route_table_ids`, `vpc_endpoint_ids`.
 
 **DNS** — `private_zone_id`, `private_record_fqdns`.
@@ -1064,6 +1123,10 @@ node. `dc_private_ip` and `domain_controller_ips` give the fixed DC addresses.
 
 `examples/adds` adds one output of its own, `windows_fileshare_unc` — the
 `\\<ip>\data` path of the share `windows-share.yml` publishes on the `share` host.
+`examples/web-app-adds` adds `linux_os` (the distro each tier resolved to),
+`subnet_cidrs`, `ad_domain`, `domain_controllers`, `verify_ad` (an SSM Run Command
+that lists the DCs as AD sees them) and, as in the Azure lab, `quick_reference`
+plus one output per value in it (`web_private_ip`, `db_private_ip`, ...).
 
 **Ansible control node** — `ansible_control_private_ip`, `ansible_control_instance_id`,
 `ansible_control_security_group_id`, `ansible_control_fqdn`, `ansible_secret_arn`,
@@ -1101,17 +1164,17 @@ A condensed view of each module's variables (root passes these via the wiring in
   `iam_instance_profile`, `bastion_allowed_cidrs`, `associate_eip`,
   `ssh_source_security_group_ids`.
 - **compute-amazonlinux** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
-  `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
+  `trusted_cidrs`, `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
   `root_volume_size`, `hosts`, `ami_ssm_parameter`.
 - **compute-ubuntu** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
   `trusted_cidrs`, `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
   `root_volume_size`, `hosts`, `ami_ssm_parameter`.
 - **compute-sles** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
-  `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
+  `trusted_cidrs`, `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
   `root_volume_size`, `hosts`, `sles_ami_owners`, `sles15_ami_name_filter`, `sles16_ami_name_filter`,
   `sles15_ami_id`, `sles16_ami_id`.
 - **compute-rhel** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
-  `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
+  `trusted_cidrs`, `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
   `root_volume_size`, `aws_region`, `hosts`, `rhel_ami_owners`, `rhel{8,9,10}_ami_name_filter`,
   `rhel{8,9,10}_ami_id`.
 - **compute-windows** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
@@ -1127,59 +1190,51 @@ A condensed view of each module's variables (root passes these via the wiring in
 
 ---
 
-## Customisation recipes
+## Building your own shape
 
-| Goal | Edit in `terraform.tfvars` |
+Copy the example closest to what you want, give it its own `environment` and
+`vpc_cidr` (see [Running more than one deployment](#running-more-than-one-deployment)),
+and edit the estate call in its `main.tf`. These are estate inputs; the examples
+expose some of them as variables and fix the rest:
+
+| Goal | Estate input |
 |---|---|
-| Rename everything | `name_prefix`, `environment` |
+| Rename everything | `name_prefix`, `environment` (to `modules/naming`) |
 | Retag everything | `tags`, `owner`, `project`, `cost_center` |
-| Change network size/layout | `vpc_cidr`, `*_subnet_cidrs`, `availability_zones` |
+| Change network size/layout | `vpc_cidr`, `*_subnet_cidrs`, `availability_zones`, `extra_subnets` |
 | Cheaper non-prod networking | `single_nat_gateway = true` |
 | Add/remove servers + assign roles | `linux_hosts`, `windows_hosts` (one entry per server, keyed by its name) |
-| Resize servers / pick AMIs | `amazon_linux_instance_type`, `ubuntu_instance_type`, `sles_instance_type`, `rhel_instance_type`, `windows_instance_type`, `*_ami_ssm_parameter` |
+| Place hosts in their own subnets | a Linux host's `subnet`, `windows_subnet`, `control_subnet` |
+| Resize servers / pick AMIs | `amazon_linux_instance_type`, `ubuntu_instance_type`, `sles_instance_type`, `rhel_instance_type`, `windows_instance_type`, a host's `size`, `*_ami_ssm_parameter` |
 | Spread servers over more AZs | `availability_zones`, then a host's `zone` (unset: a stable hash of the key picks the AZ) |
 | Lock down / open SSH source | `bastion_allowed_cidrs` |
 | Disable the Ansible control node | `enable_ansible_control = false` |
 | Ansible automation (clone + timers) | `control_repo_url`, `control_repo_branch`, `reconverge_minutes` |
 | Give Ansible artifact access | `artifact_bucket` (scoped S3 read on instances) |
 
-### Running the Service Desk from `custom`
-
-The shape `examples/custom/terraform.tfvars.example` ships with is a **smoke
-test**: it proves the estate builds and the inventory populates, and it does
-not run the Service Desk. That failure is silent, which is the trap. The app
-resolves its peers as a role group intersected with a distro group —
+**The Service Desk needs all four of its roles.** The app resolves each peer as a
+role group intersected with `os_linux` —
 
 ```
-groups['role_db'] | intersect(groups['distro_ubuntu']) | first
+groups['role_db'] | intersect(groups['os_linux']) | first
 ```
 
-— so a missing role is not an error, it is an empty list. The play skips with
-"Could not match supplied host pattern", converge stays green, and nothing is
-deployed. If you expected an app and got silence, this is why.
-
-**Section 6b of that tfvars example** carries a ready-made, commented-out host map.
-Uncomment it and comment out the active maps in section 6:
-
-| Recipe | Hosts | Result |
-|---|---|---|
-| A — Service Desk | four `ubuntu` hosts: `web`, `middleware`, `db`, `client`; no Windows hosts | The three-tier app from `examples/web-app`. Also set `servicedesk_db_password` (in `secrets.auto.tfvars`) or `sdapp` silently falls back to the MySQL root password |
-
-The ZMS microservices recipe was removed with that app (dropped, as in the Azure
-lab). The recipe has no Windows hosts, but `windows_admin_password` is still required: it
-has no default, and Terraform validates variables whether or not anything
-consumes them.
+— so a missing role is not an error, it is an empty list. An estate without a
+`middleware` host skips the whole app ("no hosts matched", or the plays end early),
+converge stays green, and nothing is deployed. Give it `web`, `middleware`, `db`
+and `client` hosts on any distro (`examples/web-app-adds` shows the map), and set
+`servicedesk_db_password` or `sdapp` falls back to the MySQL root password.
 
 ---
 
 ## Bring-up & apply order
 
-0. `cd examples/<adds|web-app|multi-environment-ring-fencing|custom>` —
+0. `cd examples/<adds|web-app|web-app-adds|multi-environment-ring-fencing>` —
    Terraform is never run from the repository root.
 1. `cp terraform.tfvars.example terraform.tfvars` and set `bastion_allowed_cidrs`;
    `cp secrets.auto.tfvars.example secrets.auto.tfvars` and fill in the passwords it
-   lists (`windows_admin_password` and `dsrm_password` for `adds`;
-   `windows_admin_password` always for `custom`).
+   lists (`windows_admin_password` and `dsrm_password` for `adds` and
+   `web-app-adds`; the database passwords for the Service Desk examples).
 2. `terraform init`
 3. `terraform apply` — VPC, subnets (incl. management), NAT, endpoints, bastion,
    compute, IAM, KMS, key pair, secrets containers, Ansible control node, DNS.
@@ -1281,15 +1336,15 @@ picks the isolation up only when it is rebuilt** — cloud-init runs at first bo
 
 ### 2. Non-overlapping CIDRs, and the cost
 
-The defaults are `10.0.0.0/16` (custom), `10.90.0.0/16`
-(multi-environment-ring-fencing), `10.191.0.0/16` (web-app) and `10.192.0.0/16`
-(adds). They only strictly need to differ if you intend to peer them, but keeping
+The defaults are `10.90.0.0/16` (multi-environment-ring-fencing),
+`10.191.0.0/16` (web-app), `10.192.0.0/16` (adds) and `10.193.0.0/16`
+(web-app-adds), as in the Azure lab. They only strictly need to differ if you intend to peer them, but keeping
 them distinct costs nothing and avoids a surprise later.
 
 Each deployment is a *complete* estate, so running all four means four VPCs,
-four control nodes, four KMS keys and four sets of NAT gateways. The three fixed
-deployments default to `single_nat_gateway = true` for that reason; `custom`
-keeps the HA default of one NAT per AZ. NAT gateways dominate the standing cost
+four control nodes, four KMS keys and four sets of NAT gateways. Every example
+defaults to `single_nat_gateway = true` for that reason (the estate module's own
+default is the HA one NAT per AZ). NAT gateways dominate the standing cost
 of an idle lab — destroy what you are not using.
 
 `multi-environment-ring-fencing` is the expensive one by instance count: 14

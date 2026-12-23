@@ -1,0 +1,187 @@
+# =============================================================================
+# examples/web-app-adds : terraform.tfvars.example
+#
+# The three-tier Service Desk of examples/web-app on the Linux distro of your
+# choice (section 4), plus an Active Directory forest (section 5): a forest
+# root DC and a read-only DC. The client, the two DCs ("infra") and the
+# Ansible control node ("ansible-management") each have subnets of their own
+# (section 3). Same deployment as the Azure lab's examples/web-app-adds.
+# 8 instances: web, middleware, db, client, dc, rodc, the bastion and the
+# Ansible control node.
+#
+# Copy to terraform.tfvars (git-ignored) and edit. Every setting is shown with
+# its default value, so the file documents the whole deployment; delete any
+# line you do not want to pin. Required: bastion_allowed_cidrs.
+#
+# Passwords never go here. Put them in secrets.auto.tfvars (also git-ignored);
+# start from secrets.auto.tfvars.example, which explains each one:
+#   windows_admin_password  = "..."   # required; also the domain admin's
+#                                     # password once the forest exists
+#   dsrm_password           = "..."   # required: AD Directory Services Restore Mode
+#   mysql_root_password     = "..."   # MySQL (Ubuntu db) or MariaDB (other distros) root
+#   servicedesk_db_password = "..."   # Service Desk app account (falls back to root)
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# 1. Region
+# -----------------------------------------------------------------------------
+
+aws_region = "eu-west-3"
+
+# -----------------------------------------------------------------------------
+# 2. Naming and tags
+#
+# Resource names are <name_prefix>-<environment>-<component>-<random suffix>.
+# Changing name_prefix or environment renames, and therefore REPLACES, every
+# resource. Environment is also the tag the Ansible control node uses to find
+# this estate's hosts: keep it unique per deployment in the account and region.
+# -----------------------------------------------------------------------------
+
+name_prefix = "zms"
+environment = "webappad"
+project     = "zms-aws-lab"
+owner       = "platform-team"
+cost_center = "engineering"
+
+tags = {
+  # Course    = "ZMS Microsegmentation"
+  # ExpiresOn = "2026-12-31"
+}
+
+# -----------------------------------------------------------------------------
+# 3. Network
+# -----------------------------------------------------------------------------
+
+vpc_cidr           = "10.193.0.0/16" # must not overlap the other deployments
+availability_zones = []              # [] = first two AZs in the region
+
+# Where each instance goes (/24s of vpc_cidr, one per AZ, AZ n at +n-1):
+#   public              .0, .1     bastion, NAT gateway
+#   private-app         .10, .11   web, middleware, db
+#   private-k8s         .20, .21   reserved, empty
+#   management          .30        reserved, empty
+#   client              .40, .41   client
+#   infra               .50, .51   dc (.10 of its subnet), rodc (.12)
+#   ansible-management  .60, .61   Ansible control node (first AZ)
+# The three below override the client, infra and ansible-management blocks,
+# one CIDR per AZ; [] = the offsets above. Infra blocks must be /27 or larger.
+client_subnet_cidrs             = []
+infra_subnet_cidrs              = []
+ansible_management_subnet_cidrs = []
+
+enable_nat_gateway = true
+single_nat_gateway = true # false = one NAT per AZ (HA, ~2x the standing cost)
+
+# Route 53 private zone for the Linux tiers. "" creates none. It must NOT be
+# named like the AD forest (plan fails if it is): a private zone of the same
+# name would answer for the domain instead of the domain controllers.
+private_dns_zone_name = "webappad.internal.local"
+
+# REQUIRED. Public source addresses allowed to reach the bastion (SSH 22 /
+# RDP 3389). Use your own public IP as a /32.
+bastion_allowed_cidrs = ["YOUR.ADMIN.IP/32"]
+
+# -----------------------------------------------------------------------------
+# 4. Linux distribution for the Service Desk tiers
+#
+#   linux_distro   linux_os_version (null = the default in brackets)
+#   "amazon"       none: Amazon Linux 2023 (amazon_linux_ami_ssm_parameter)
+#   "ubuntu"       none: 24.04 (ubuntu_ami_ssm_parameter; edit its path for 22.04)
+#   "rhel"         "8" | "9" | "10"     [9]
+#   "sles"         "15" (SP7) | "16"    [15]
+#
+# The database follows the db tier's distro: Oracle MySQL on Ubuntu, MariaDB
+# on Amazon Linux, RHEL and SLES. tier_os overrides the choice for individual
+# tiers; tiers it does not list use linux_distro. Changing a tier's distro or
+# version REPLACES that instance, and Ansible rebuilds its part of the
+# Service Desk.
+# -----------------------------------------------------------------------------
+
+linux_distro     = "ubuntu"
+linux_os_version = null
+
+tier_os = {
+  # db  = { distro = "rhel", os_version = "9" }   # MariaDB instead of MySQL
+  # web = { distro = "sles" }                     # SLES 15 SP7
+}
+
+# -----------------------------------------------------------------------------
+# 5. Active Directory
+#
+# Two Windows Server 2022 domain controllers in the infra subnets:
+#   dc    forest root DC and DNS for ad_domain_name     (.10 of its subnet)
+#   rodc  read-only DC, replicating from dc             (.12 of its subnet)
+# Ansible builds the forest on its first converge after apply, then promotes
+# the RODC; allow 30-45 minutes. `terraform output -raw verify_ad` prints the
+# check. The forest is built once; changing the name later does not rename it
+# (rebuild the DCs instead).
+# -----------------------------------------------------------------------------
+
+ad_domain_name  = "safemarch.local"
+ad_netbios_name = "SAFEMARCH" # "" = first label in upper case, max 15 chars
+
+windows_admin_username = "zmsadmin"
+
+# -----------------------------------------------------------------------------
+# 6. Bastion
+#
+#   "linux"   Ubuntu SSH jump host (connection-details.txt has a ProxyCommand)
+#   "windows" Windows Server RDP jump host (admin: windows_admin_username);
+#             the easy way to RDP to the domain controllers
+#   "both"    one of each
+#   "none"    no public entry point; use SSM Session Manager
+# -----------------------------------------------------------------------------
+
+bastion_type = "windows"
+
+# -----------------------------------------------------------------------------
+# 7. Instance types and placement
+#
+# One default per kind; instance_types overrides any single instance (keys:
+# web, middleware, db, client, dc, rodc, bastion, windows_bastion,
+# ansible_control). Resizing stops and starts the instance. 4 GiB (t3.medium)
+# suits every distro and the DCs; keep 1 GiB sizes to Ubuntu and Amazon Linux,
+# since dnf and zypper can run out of memory on RHEL and SLES.
+#
+# instance_zones pins a host to the n-th AZ of the estate ("1", "2", ...);
+# unset hosts are spread by a stable hash of their key, so adding a host never
+# moves another. Changing a host's zone REPLACES it.
+# -----------------------------------------------------------------------------
+
+linux_instance_type           = "t3.medium"
+windows_instance_type         = "t3.medium"
+bastion_instance_type         = "t3.micro"
+windows_bastion_instance_type = "t3.medium"
+ansible_control_instance_type = "t3.medium"
+
+instance_types = {
+  # client = "t3.micro"   # Ubuntu / Amazon Linux client only
+}
+
+instance_zones = {
+  # dc   = "1"
+  # rodc = "2"
+}
+
+# -----------------------------------------------------------------------------
+# 8. Keys and encryption
+# -----------------------------------------------------------------------------
+
+create_kms_key = true
+# private_key_path = "C:/Users/you/.ssh"   # set if this repo lives on OneDrive/GDrive
+
+# -----------------------------------------------------------------------------
+# 9. Ansible control node
+#
+# The control node clones control_repo_url and converges the estate on a
+# timer. reconverge_minutes sets that interval (15-1440); the repo refresh
+# runs at half of it (minimum 5). These values are baked into the control
+# node's user data: changing any of them REBUILDS the control node (nothing
+# else).
+# -----------------------------------------------------------------------------
+
+control_repo_url    = "https://github.com/198sahilaws/ZMS-AWS-Ansible-2.git"
+control_repo_branch = "main"
+reconverge_minutes  = 60
+
+populate_ansible_secret = true

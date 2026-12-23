@@ -47,3 +47,8 @@ output "instances_detail" {
     }
   }
 }
+
+output "roles_by_key" {
+  description = "Map of instance key => Role tag value, taken from the input variable rather than from the created instance, so it is known during plan and safe to build map keys from."
+  value       = { for k, h in var.hosts : k => h.role }
+}

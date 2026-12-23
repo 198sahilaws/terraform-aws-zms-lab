@@ -72,8 +72,20 @@ output "tiers" {
 }
 
 output "ring_security_group_ids" {
-  description = "Map of ring name => the security group that IS that ring's fence. One per ring; each trusts only its own supernet plus the shared admin ranges."
-  value       = { for k, m in module.compute_ubuntu : k => m.security_group_id }
+  description = "Map of ring name => the security groups that ARE that ring's fence: one per distro the ring runs (one, Ubuntu, by default). Each trusts only its own ring's supernet plus the shared admin ranges."
+  value = {
+    for env in keys(local.environments_by_name) : env => compact([
+      try(module.compute_ubuntu[env].security_group_id, ""),
+      try(module.compute_amazonlinux[env].security_group_id, ""),
+      try(module.compute_rhel[env].security_group_id, ""),
+      try(module.compute_sles[env].security_group_id, ""),
+    ])
+  }
+}
+
+output "tier_os" {
+  description = "Distro and version per tier, the same in every ring (tier_os, Ubuntu where unset)."
+  value       = { for t, o in local.tier_os_resolved : t => { distro = o.distro, os_version = o.os_version } }
 }
 
 output "ring_instance_ids" {

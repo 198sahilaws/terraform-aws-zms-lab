@@ -27,6 +27,15 @@
 
 data "aws_availability_zones" "available" {
   state = "available"
+
+  # Regular AZs only. Local Zones and Wavelength Zones the account has opted
+  # into are also "available", and their names sort first (us-west-2-lax-1a
+  # before us-west-2a), so slice(0, az_count) could pick one. They lack NAT
+  # gateways, most instance types and several interface endpoints.
+  filter {
+    name   = "opt-in-status"
+    values = ["opt-in-not-required"]
+  }
 }
 
 locals {

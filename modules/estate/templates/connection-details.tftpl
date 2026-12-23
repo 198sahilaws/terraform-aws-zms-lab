@@ -82,7 +82,8 @@ Copy a file:    Windows Server has no sshd by default, so scp does NOT work. Opt
                     copy Z:\path\file        (robocopy for directories)
                     net use Z: /delete
                   - Let Ansible push it - the control node already holds WinRM creds:
-                    ansible ${h.name} -m ansible.windows.win_copy -a "src=./localfile dest=C:\Temp\"
+                    ansible ${h.private_ip} -m ansible.windows.win_copy -a '{"src": "./localfile", "dest": "C:\\Temp\\"}'
+                    (run on the control node; inventory hosts are named by private IP)
                     This is the supported path for anything repeatable.
                 NOTE: do NOT try to port-forward SMB over SSM - the Windows SMB
                 client always binds local port 445, so it cannot use a forwarded port.

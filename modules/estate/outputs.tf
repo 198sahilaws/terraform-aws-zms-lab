@@ -57,6 +57,16 @@ output "management_subnet_cidrs" {
   value       = module.network.management_subnet_cidrs
 }
 
+output "extra_subnet_ids" {
+  description = "extra_subnets by name: subnet IDs, one per AZ."
+  value       = module.network.extra_subnet_ids
+}
+
+output "extra_subnet_cidrs" {
+  description = "extra_subnets by name: subnet CIDR blocks, one per AZ."
+  value       = module.network.extra_subnet_cidrs
+}
+
 output "subnet_availability_zones" {
   description = "Map of subnet ID => availability zone (all tiers)."
   value       = module.network.subnet_azs

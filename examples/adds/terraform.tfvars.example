@@ -10,7 +10,7 @@
 # publishes C:\Shares\data as the "data" share once it has been domain-joined.
 # Read the UNC path back with: terraform output windows_fileshare_unc
 #
-# The machine list is FIXED by this deployment. To change it, use ../custom.
+# The machine list is FIXED by this deployment. To change it, copy the directory.
 #
 # MINIMUM EDITS before apply:
 #   bastion_allowed_cidrs (here)

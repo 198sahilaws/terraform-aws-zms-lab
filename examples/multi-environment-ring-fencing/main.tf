@@ -19,10 +19,12 @@
 # WHAT IS FIXED HERE AND WHY
 #   * The tier list is hardcoded. It is simultaneously the subnet layout, the
 #     machine count, the Role tags and therefore the Ansible playbook selection.
-#     Changing it changes the deployment's identity — use ../custom instead.
-#   * Ubuntu only. No Windows, no SLES/RHEL/Amazon Linux, no AD forest, no EKS.
-#     The point of this estate is the environment axis; adding a distro axis on
-#     top would make every result ambiguous.
+#     Changing it changes the deployment's identity — copy this directory
+#     instead (README, Building your own shape).
+#   * One distro per tier, the same in every ring (tier_os; Ubuntu by default),
+#     as in the Azure lab. The rings stay identical to each other, so the
+#     environment axis is still the only thing that differs between them. No
+#     Windows, no AD forest, no EKS.
 #   * One bastion and one control node, shared. Per-ring control nodes would
 #     mean three secrets, three converges, and three copies of the cloud-init
 #     surface that is already this lab's most fragile part.
@@ -30,6 +32,7 @@
 # WHAT THE OPERATOR CHOOSES
 #   var.environments in terraform.tfvars: two or three rings, named freely.
 #   Each ring also takes an optional cidr and an optional instance_type.
+#   var.tier_os: the distro of each tier (amazon, ubuntu, rhel or sles).
 #
 # THE ONE THING TERRAFORM CANNOT FINISH
 #   Rings are tagged AppEnv=<ring>, not Environment=<ring>. Environment is
@@ -50,9 +53,10 @@
 #   after which `role_web:&appenv_prod` is one host.
 #
 # HOW THE FENCE WORKS, IN ONE SENTENCE
-#   Every ring's compute module is handed its own /20 as vpc_cidr instead of the
-#   VPC's /16, and modules/compute-ubuntu reads vpc_cidr in exactly one place —
-#   the single all-inbound ingress rule on its security group.
+#   Every ring's compute modules (one per distro the tiers use) are handed the
+#   ring's own /20 as vpc_cidr instead of the VPC's /16, and each compute module
+#   reads vpc_cidr in exactly one place — the single all-inbound ingress rule on
+#   its security group.
 
 module "naming" {
   source = "../../modules/naming"
@@ -99,6 +103,7 @@ module "estate" {
   # Operator-supplied
   # ---------------------------------------------------------------------------
   environments = var.environments
+  tier_os      = var.tier_os
 
   aws_region            = var.aws_region
   vpc_cidr              = var.vpc_cidr
@@ -110,10 +115,14 @@ module "estate" {
   private_dns_zone_name = var.private_dns_zone_name
 
   ubuntu_instance_type          = var.ubuntu_instance_type
+  amazon_linux_instance_type    = var.amazon_linux_instance_type
+  rhel_instance_type            = var.rhel_instance_type
+  sles_instance_type            = var.sles_instance_type
   bastion_instance_type         = var.bastion_instance_type
   ansible_control_instance_type = var.ansible_control_instance_type
 
-  ubuntu_ami_ssm_parameter = var.ubuntu_ami_ssm_parameter
+  ubuntu_ami_ssm_parameter       = var.ubuntu_ami_ssm_parameter
+  amazon_linux_ami_ssm_parameter = var.amazon_linux_ami_ssm_parameter
 
   create_kms_key   = var.create_kms_key
   kms_key_id       = var.kms_key_id

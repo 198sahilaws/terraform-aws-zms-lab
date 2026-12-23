@@ -47,8 +47,9 @@ Subnet names carry the ring, so the console is readable without this table:
 
 Routing is flat. Every subnet in the VPC has a route to every other subnet —
 there is no NACL, no transit gateway, no separate VPC. **The only thing
-separating the rings is one security group per ring**, and the only reason those
-security groups differ is one argument:
+separating the rings is one security group per ring and distro** (one per ring
+with the all-Ubuntu default), and the only reason those security groups differ
+is one argument:
 
 ```hcl
 module "compute_ubuntu" {
@@ -59,8 +60,10 @@ module "compute_ubuntu" {
 }
 ```
 
-`modules/compute-ubuntu` reads `vpc_cidr` in exactly one place — the CIDR list on
-its single all-inbound ingress rule. Hand it `10.90.16.0/20` instead of
+Every compute module (`compute-ubuntu`, and `compute-amazonlinux`, `compute-rhel`
+and `compute-sles` for tiers `tier_os` puts on those distros, each called the same
+way) reads `vpc_cidr` in exactly one place — the CIDR list on its single
+all-inbound ingress rule. Hand it `10.90.16.0/20` instead of
 `10.90.0.0/16` and the ring only accepts traffic from itself. `trusted_cidrs`
 re-admits the shared public and management ranges, without which the bastion
 could not SSH in and Ansible could not converge anything.
@@ -147,11 +150,17 @@ you can converge one ring in isolation.
 
 ## What is fixed here
 
-The tier list, and Ubuntu-only. The tier list is simultaneously the subnet
-layout, the machine count, the `Role` tags and therefore the Ansible playbook
-selection — changing it changes what this deployment *is*. Adding a distro axis
-on top of the environment axis would make every experiment ambiguous. If you
-need a different shape, use `examples/custom`.
+The tier list. It is simultaneously the subnet layout, the machine count, the
+`Role` tags and therefore the Ansible playbook selection — changing it changes
+what this deployment *is*. If you need a different shape, copy the directory
+(main README, Building your own shape).
+
+Each tier's distro is yours to pick with `tier_os` (Amazon Linux, Ubuntu, RHEL
+or SLES; Ubuntu by default), as in the Azure lab, but it applies to that tier in
+**every** ring, so the rings stay identical apart from the environment. The db
+tier gets Oracle MySQL on Ubuntu and MariaDB on the others; the Service Desk
+plays run on any of them. Changing a tier's distro replaces that tier's host in
+every ring.
 
 One bastion and one control node, shared, likewise. Per-ring control nodes would
 mean three secrets, three converges and three copies of the cloud-init surface
@@ -176,9 +185,9 @@ terraform apply
 ```
 
 State is local to this directory, as it is for every deployment, so this estate
-can be applied and destroyed without touching `adds`, `web-app` or `custom`.
+can be applied and destroyed without touching `adds`, `web-app` or `web-app-adds`.
 `vpc_cidr` defaults to `10.90.0.0/16`, which does not overlap them
-(`custom` 10.0, `web-app` 10.191, `adds` 10.192).
+(`web-app` 10.191, `adds` 10.192, `web-app-adds` 10.193).
 
 After apply, read `connection-details.txt` in this directory — every host grouped
 by ring, with the commands to reach each one and to test the fence.
@@ -188,8 +197,8 @@ by ring, with the commands to reach each one and to test the fence.
 | module | why it exists |
 |---|---|
 | `modules/network-ringfence` | sibling of `modules/network`; supernet-per-ring layout instead of tier-per-AZ |
-| `modules/estate-ringfenced` | sibling of `modules/estate`; instantiates `compute-ubuntu` once per ring |
-| `modules/compute-ubuntu` | **shared** — takes a `hosts` map keyed by host name (one host per tier here, keyed by the tier: `web`, `middleware`, `db`, `client`), and `trusted_cidrs` (default `[]`) to re-admit the shared admin plane. The switch from position keys to tier keys is covered by `moved` blocks in `main.tf`, so existing rings are renamed in state, not rebuilt |
+| `modules/estate-ringfenced` | sibling of `modules/estate`; instantiates one compute module per ring for each distro `tier_os` uses (`compute-ubuntu` alone by default) |
+| `modules/compute-ubuntu` (and `-amazonlinux`, `-rhel`, `-sles`) | **shared** — takes a `hosts` map keyed by host name (one host per tier here, keyed by the tier: `web`, `middleware`, `db`, `client`), and `trusted_cidrs` (default `[]`) to re-admit the shared admin plane. The switch from position keys to tier keys is covered by `moved` blocks in `main.tf`, so existing rings are renamed in state, not rebuilt |
 
 The two new modules are siblings rather than new flags on the originals. That is
 honest duplication: parameterising `modules/estate` to support both shapes would

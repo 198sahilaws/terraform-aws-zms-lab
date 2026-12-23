@@ -8,7 +8,8 @@
 #     web :8090  ->  middleware :8091  ->  db :3306
 #   The client host is a load generator, not a tier.
 #
-# The machine list is FIXED by this deployment. To change it, use ../custom.
+# The machine list is FIXED by this deployment. For another distro use
+# ../web-app-adds; for another shape, copy the directory.
 #
 # MINIMUM EDIT before apply:  bastion_allowed_cidrs
 ###############################################################################
@@ -31,6 +32,20 @@ availability_zones = []              # [] = first two AZs in the region
 
 enable_nat_gateway = true
 single_nat_gateway = true # false = one NAT per AZ (HA, ~2x the standing cost)
+
+# Where each instance goes (/24s of vpc_cidr, one per AZ, AZ n at +n-1):
+#   public              .0, .1     bastion, NAT gateway
+#   private-app         .10, .11   web, middleware, db
+#   private-k8s         .20, .21   reserved, empty
+#   management          .30        reserved, empty
+#   client              .40, .41   client
+#   infra               .50, .51   reserved for infrastructure services, empty
+#   ansible-management  .60, .61   Ansible control node (first AZ)
+# The three below override the client, infra and ansible-management blocks,
+# one CIDR per AZ; [] = the offsets above.
+client_subnet_cidrs             = []
+infra_subnet_cidrs              = []
+ansible_management_subnet_cidrs = []
 
 private_dns_zone_name = "webapp.internal.local"
 

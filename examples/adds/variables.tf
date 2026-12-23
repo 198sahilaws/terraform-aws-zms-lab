@@ -4,7 +4,8 @@
 #
 # Only the knobs that legitimately vary per operator are exposed. The estate's
 # SHAPE (2 DCs + 1 RODC + 1 client + 1 file server, Windows bastion, no Linux
-# workloads) is fixed in main.tf. For full control use ../custom.
+# workloads) is fixed in main.tf. For another shape, copy this directory (README,
+# Building your own shape).
 
 #############################
 # Naming & tagging

@@ -9,7 +9,7 @@
 # RELATIONSHIP TO ../estate
 #   ../estate composes a single flat environment: one network, one compute pool
 #   per distro, every host in the same subnets and the same security group. It
-#   backs examples/adds, web-app and custom. This module is a SIBLING, not a
+#   backs examples/adds, web-app and web-app-adds. This module is a SIBLING, not a
 #   replacement. Forking rather than parameterising was deliberate: adding an
 #   environment dimension to ../estate would have put a plan diff in front of
 #   three deployments that are working today, to serve one that is not like them.
@@ -55,6 +55,16 @@ resource "random_string" "suffix" {
   upper   = false
   numeric = true
   special = false
+
+  # Cross-variable rule (a variable validation can only see its own variable on
+  # Terraform < 1.9). This resource depends on nothing, so it fails the plan
+  # before anything else is evaluated.
+  lifecycle {
+    precondition {
+      condition     = length(setsubtract(keys(var.tier_os), var.tiers)) == 0
+      error_message = "tier_os names tiers that are not in tiers (${join(", ", setsubtract(keys(var.tier_os), var.tiers))}). Its keys must be tier names: ${join(", ", var.tiers)}."
+    }
+  }
 }
 
 locals {
@@ -222,7 +232,6 @@ module "bastion" {
   suffix                = local.stack_suffix
   tags                  = merge(var.tags, { AppEnv = "shared" }) # no ring, as on Azure
   vpc_id                = module.network.vpc_id
-  vpc_cidr              = module.network.vpc_cidr
   subnet_id             = module.network.public_subnet_ids[0]
   key_name              = module.keypair.key_name
   instance_type         = var.bastion_instance_type
@@ -258,9 +267,38 @@ locals {
 # subnet still comes from the tier's POSITION (the ring's subnets are carved in
 # var.tiers order), which is why reordering var.tiers would move hosts between
 # subnets: append new tiers at the end.
+#
+# Each tier runs the distro tier_os gives it (Ubuntu unless listed), the same in
+# every ring, as in the Azure lab. So a ring calls one compute module per distro
+# it uses, each with that distro's tiers and the SAME fence: vpc_cidr is the
+# ring's supernet and trusted_cidrs the shared admin plane, in every module. A
+# ring on four distros therefore has four security groups, each admitting only
+# its own ring. With the default (all Ubuntu) only compute_ubuntu exists, with
+# the same addresses and the same hosts as before tier_os.
+locals {
+  default_os_version = { amazon = null, ubuntu = null, rhel = "9", sles = "15" }
+
+  tier_os_resolved = {
+    for i, t in var.tiers : t => {
+      index      = i
+      distro     = try(var.tier_os[t].distro, "ubuntu")
+      os_version = try(coalesce(var.tier_os[t].os_version, local.default_os_version[var.tier_os[t].distro]), null)
+    }
+  }
+  tiers_by_distro = {
+    for d in ["amazon", "ubuntu", "rhel", "sles"] : d => {
+      for t, o in local.tier_os_resolved : t => o if o.distro == d
+    }
+  }
+  # Rings that call a given distro's module: every ring, or none.
+  rings_for = {
+    for d, ts in local.tiers_by_distro : d => length(ts) > 0 ? local.environments_by_name : {}
+  }
+}
+
 module "compute_ubuntu" {
   source   = "../compute-ubuntu"
-  for_each = local.environments_by_name
+  for_each = local.rings_for["ubuntu"]
 
   name_prefix          = "${var.base_name}-${each.key}"
   suffix               = local.stack_suffix
@@ -275,9 +313,82 @@ module "compute_ubuntu" {
   ami_ssm_parameter    = var.ubuntu_ami_ssm_parameter
 
   hosts = {
-    for i, tier in var.tiers : tier => {
+    for tier, o in local.tiers_by_distro["ubuntu"] : tier => {
       role      = tier
-      subnet_id = module.network.environment_subnet_ids[each.key][i]
+      subnet_id = module.network.environment_subnet_ids[each.key][o.index]
+    }
+  }
+}
+
+module "compute_amazonlinux" {
+  source   = "../compute-amazonlinux"
+  for_each = local.rings_for["amazon"]
+
+  name_prefix          = "${var.base_name}-${each.key}"
+  suffix               = local.stack_suffix
+  tags                 = merge(var.tags, { AppEnv = each.key })
+  vpc_id               = module.network.vpc_id
+  vpc_cidr             = module.network.environment_cidrs[each.key]
+  trusted_cidrs        = module.network.shared_cidrs
+  key_name             = module.keypair.key_name
+  iam_instance_profile = module.deployment.instance_profile_name
+  kms_key_id           = local.ebs_kms_key_id
+  instance_type        = coalesce(each.value.instance_type, var.amazon_linux_instance_type, var.ubuntu_instance_type)
+  ami_ssm_parameter    = var.amazon_linux_ami_ssm_parameter
+
+  hosts = {
+    for tier, o in local.tiers_by_distro["amazon"] : tier => {
+      role      = tier
+      subnet_id = module.network.environment_subnet_ids[each.key][o.index]
+    }
+  }
+}
+
+module "compute_rhel" {
+  source   = "../compute-rhel"
+  for_each = local.rings_for["rhel"]
+
+  name_prefix          = "${var.base_name}-${each.key}"
+  suffix               = local.stack_suffix
+  tags                 = merge(var.tags, { AppEnv = each.key })
+  vpc_id               = module.network.vpc_id
+  vpc_cidr             = module.network.environment_cidrs[each.key]
+  trusted_cidrs        = module.network.shared_cidrs
+  key_name             = module.keypair.key_name
+  iam_instance_profile = module.deployment.instance_profile_name
+  kms_key_id           = local.ebs_kms_key_id
+  aws_region           = var.aws_region
+  instance_type        = coalesce(each.value.instance_type, var.rhel_instance_type, var.ubuntu_instance_type)
+
+  hosts = {
+    for tier, o in local.tiers_by_distro["rhel"] : tier => {
+      role       = tier
+      subnet_id  = module.network.environment_subnet_ids[each.key][o.index]
+      os_version = o.os_version
+    }
+  }
+}
+
+module "compute_sles" {
+  source   = "../compute-sles"
+  for_each = local.rings_for["sles"]
+
+  name_prefix          = "${var.base_name}-${each.key}"
+  suffix               = local.stack_suffix
+  tags                 = merge(var.tags, { AppEnv = each.key })
+  vpc_id               = module.network.vpc_id
+  vpc_cidr             = module.network.environment_cidrs[each.key]
+  trusted_cidrs        = module.network.shared_cidrs
+  key_name             = module.keypair.key_name
+  iam_instance_profile = module.deployment.instance_profile_name
+  kms_key_id           = local.ebs_kms_key_id
+  instance_type        = coalesce(each.value.instance_type, var.sles_instance_type, var.ubuntu_instance_type)
+
+  hosts = {
+    for tier, o in local.tiers_by_distro["sles"] : tier => {
+      role       = tier
+      subnet_id  = module.network.environment_subnet_ids[each.key][o.index]
+      os_version = o.os_version
     }
   }
 }
@@ -294,21 +405,43 @@ locals {
   # is unknown until apply, and module.dns does `for_each = var.instance_records`
   # — so keying off it fails the plan with "Invalid for_each argument: map
   # includes keys derived from resource attributes". Keys here, values below.
-  ring_host_index = merge([
-    for env, m in module.compute_ubuntu : {
-      for k, role in m.roles_by_key : "${env}-${role}" => { env = env, key = k }
-    }
-  ]...)
+  # Every distro module's outputs, each projected to one shape (rhel and sles
+  # add os_version) so they merge into one map. Keys come from roles_by_key,
+  # which each module derives from its INPUT, so they are known at plan.
+  ring_host_index = merge(
+    { for e in flatten([for env, m in module.compute_ubuntu : [for k, role in m.roles_by_key : { host = "${env}-${role}", env = env, key = k }]]) : e.host => merge(e, { distro = "ubuntu" }) },
+    { for e in flatten([for env, m in module.compute_amazonlinux : [for k, role in m.roles_by_key : { host = "${env}-${role}", env = env, key = k }]]) : e.host => merge(e, { distro = "amazon" }) },
+    { for e in flatten([for env, m in module.compute_rhel : [for k, role in m.roles_by_key : { host = "${env}-${role}", env = env, key = k }]]) : e.host => merge(e, { distro = "rhel" }) },
+    { for e in flatten([for env, m in module.compute_sles : [for k, role in m.roles_by_key : { host = "${env}-${role}", env = env, key = k }]]) : e.host => merge(e, { distro = "sles" }) },
+  )
+
+  ring_detail_by_distro = {
+    ubuntu = { for env, m in module.compute_ubuntu : env => m.instances_detail }
+    amazon = { for env, m in module.compute_amazonlinux : env => m.instances_detail }
+    rhel   = { for env, m in module.compute_rhel : env => m.instances_detail }
+    sles   = { for env, m in module.compute_sles : env => m.instances_detail }
+  }
 
   # Values, which are allowed to be unknown until apply.
   ring_instances = {
-    for host, ref in local.ring_host_index :
-    host => merge(module.compute_ubuntu[ref.env].instances_detail[ref.key], { environment = ref.env })
+    for host, ref in local.ring_host_index : host => {
+      name        = local.ring_detail_by_distro[ref.distro][ref.env][ref.key].name
+      tags        = local.ring_detail_by_distro[ref.distro][ref.env][ref.key].tags
+      instance_id = local.ring_detail_by_distro[ref.distro][ref.env][ref.key].instance_id
+      subnet_id   = local.ring_detail_by_distro[ref.distro][ref.env][ref.key].subnet_id
+      az          = local.ring_detail_by_distro[ref.distro][ref.env][ref.key].az
+      private_ip  = local.ring_detail_by_distro[ref.distro][ref.env][ref.key].private_ip
+      public_ip   = local.ring_detail_by_distro[ref.distro][ref.env][ref.key].public_ip
+      distro      = local.ring_detail_by_distro[ref.distro][ref.env][ref.key].distro
+      role        = local.ring_detail_by_distro[ref.distro][ref.env][ref.key].role
+      username    = local.ring_detail_by_distro[ref.distro][ref.env][ref.key].username
+      environment = ref.env
+    }
   }
 
   ring_dns_records = {
     for host, ref in local.ring_host_index :
-    host => module.compute_ubuntu[ref.env].private_ips[ref.key]
+    host => local.ring_instances[host].private_ip
   }
 }
 

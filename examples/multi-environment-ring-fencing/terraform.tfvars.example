@@ -9,7 +9,7 @@
 #
 #   3 rings = 14 instances.  2 rings = 10.
 #
-# The tier list is FIXED by this deployment. To change it, use ../custom.
+# The tier list is FIXED by this deployment. To change it, copy the directory.
 #
 # MINIMUM EDIT before apply:  bastion_allowed_cidrs
 ###############################################################################
@@ -72,7 +72,7 @@ environments = [
 
 # --- Region & network --------------------------------------------------------
 aws_region         = "eu-west-3"
-vpc_cidr           = "10.90.0.0/16" # adds=10.192, web-app=10.191, custom=10.0
+vpc_cidr           = "10.90.0.0/16" # adds=10.192, web-app=10.191, web-app-adds=10.193
 availability_zones = []             # [] = first az_count AZs in the region
 
 # 1 AZ by default. The separation this estate demonstrates is horizontal
@@ -88,8 +88,22 @@ private_dns_zone_name = "ringfence.internal.local"
 # --- REQUIRED: who may SSH to the shared bastion -----------------------------
 bastion_allowed_cidrs = ["YOUR.ADMIN.IP/32"]
 
+# --- Distro per tier (the same in every ring) --------------------------------
+# distro: amazon (Amazon Linux 2023), ubuntu, rhel (os_version 8 | 9 | 10,
+# omit = 9) or sles (15 | 16, omit = 15). Amazon Linux and Ubuntu take no
+# os_version: their release comes from the AMI SSM parameter. The Service Desk
+# runs on any of them; the db tier gets Oracle MySQL on Ubuntu and MariaDB on
+# the others. Changing a tier's distro REPLACES that tier's host in every ring.
+tier_os = {
+  web        = { distro = "ubuntu" }
+  middleware = { distro = "ubuntu" }
+  db         = { distro = "ubuntu" } # e.g. { distro = "rhel", os_version = "9" }
+  client     = { distro = "ubuntu" }
+}
+
 # --- Sizing ------------------------------------------------------------------
-ubuntu_instance_type  = "t3.medium" # default for ring hosts
+ubuntu_instance_type  = "t3.medium" # default for ring hosts, every distro
+# rhel_instance_type   = "t3.medium" # per-distro override (also amazon_linux_, sles_)
 bastion_instance_type = "t3.micro"
 
 # This control node converges every ring, so it works harder than in a
