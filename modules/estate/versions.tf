@@ -1,7 +1,7 @@
 # Provider requirements for the estate composition module.
 #
 # NOTE: no `backend` block and no `provider` block here — a reusable module must
-# declare only which providers it NEEDS. Each root module under deployments/
+# declare only which providers it NEEDS. Each root module under examples/
 # owns its own backend and its own configured `provider "aws"`, which is what
 # lets the three deployments hold three independent state files.
 terraform {

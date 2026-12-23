@@ -21,7 +21,7 @@ variable "vpc_id" {
 }
 
 variable "vpc_cidr" {
-  description = "Primary trusted range. Instances accept all inbound from it; anything else is dropped by the default deny. Normally the whole VPC CIDR — but it is only ever read by the security group below, so a caller that wants a narrower blast radius can pass a sub-range instead. deployments/multi-environment-ring-fencing does exactly that: each environment ring gets its own supernet here, which is what stops PROD talking to DEV."
+  description = "Primary trusted range. Instances accept all inbound from it; anything else is dropped by the default deny. Normally the whole VPC CIDR — but it is only ever read by the security group below, so a caller that wants a narrower blast radius can pass a sub-range instead. examples/multi-environment-ring-fencing does exactly that: each environment ring gets its own supernet here, which is what stops PROD talking to DEV."
   type        = string
 }
 

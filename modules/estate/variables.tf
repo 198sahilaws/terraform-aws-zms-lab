@@ -113,7 +113,7 @@ variable "ad_domain_name" {
 }
 
 variable "publish_ad_domain" {
-  description = "Tag every Windows host with ADDomain = ad_domain_name and ADNetBIOS = ad_netbios_name, so the Ansible AD plays build and join that forest instead of their built-in alcor.co.in. Off by default (no ADDomain / ADNetBIOS tags); deployments/adds and deployments/custom turn it on."
+  description = "Tag every Windows host with ADDomain = ad_domain_name and ADNetBIOS = ad_netbios_name, so the Ansible AD plays build and join that forest instead of their built-in alcor.co.in. Off by default (no ADDomain / ADNetBIOS tags); examples/adds and examples/custom turn it on."
   type        = bool
   default     = false
 }

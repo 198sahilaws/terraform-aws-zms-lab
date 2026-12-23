@@ -11,15 +11,15 @@ The stack is deployable with **only `terraform.tfvars` edits** — no source cha
 are needed to customise names, tags, sizes, CIDRs, instances, or the control plane.
 
 The estate is composed **once**, in `modules/estate/`, and consumed by three
-interchangeable root modules under `deployments/`. Pick the one that matches the
+interchangeable root modules under `examples/`. Pick the one that matches the
 lab you want and run Terraform from that directory — see
-**[Deployments](#deployments)**.
+**[Examples](#examples)**.
 
 ---
 
 ## Table of contents
 
-1. [Deployments](#deployments)
+1. [Examples](#examples)
 2. [Highlights](#highlights)
 3. [Architecture](#architecture)
 4. [Repository structure](#repository-structure)
@@ -52,19 +52,19 @@ lab you want and run Terraform from that directory — see
 
 ---
 
-## Deployments
+## Examples
 
 Terraform is **not** run from the repository root. The estate is composed once in
-`modules/estate/` and consumed by root modules under `deployments/`, each with
+`modules/estate/` and consumed by root modules under `examples/`, each with
 its own state file, its own `terraform.tfvars`, and its own generated `.pem`. Run
 `terraform` from the deployment directory you want.
 
 | Deployment | Machines | Bastion | Use it when |
 |---|---|---|---|
-| [`deployments/adds`](deployments/adds) | 1 forest-root DC + 1 additional writable DC + 1 RODC + 1 domain-joined client + 1 domain-joined SMB file server | Windows (RDP) | You want an Active Directory forest to test against |
-| [`deployments/web-app`](deployments/web-app) | 1 Ubuntu web + 1 Ubuntu middleware + 1 Ubuntu DB + 1 Ubuntu client | Ubuntu (SSH) | You want a genuine three-tier Linux stack (web → middleware → db) |
-| [`deployments/multi-environment-ring-fencing`](deployments/multi-environment-ring-fencing) | That same four-host stack replicated into 2–3 isolated rings (prod/uat/dev), plus one shared bastion and control node — 14 instances at three rings | Ubuntu (SSH), shared | You want to see environment isolation, and to prove it holds |
-| [`deployments/custom`](deployments/custom) | Whatever you configure | Either, both, or neither | You want full control — this is the pre-split behaviour |
+| [`examples/adds`](examples/adds) | 1 forest-root DC + 1 additional writable DC + 1 RODC + 1 domain-joined client + 1 domain-joined SMB file server | Windows (RDP) | You want an Active Directory forest to test against |
+| [`examples/web-app`](examples/web-app) | 1 Ubuntu web + 1 Ubuntu middleware + 1 Ubuntu DB + 1 Ubuntu client | Ubuntu (SSH) | You want a genuine three-tier Linux stack (web → middleware → db) |
+| [`examples/multi-environment-ring-fencing`](examples/multi-environment-ring-fencing) | That same four-host stack replicated into 2–3 isolated rings (prod/uat/dev), plus one shared bastion and control node — 14 instances at three rings | Ubuntu (SSH), shared | You want to see environment isolation, and to prove it holds |
+| [`examples/custom`](examples/custom) | Whatever you configure | Either, both, or neither | You want full control — this is the pre-split behaviour |
 
 Every deployment also builds the shared infrastructure: VPC with four subnet
 tiers, NAT, Route 53 private zone, KMS key, IAM, the consolidated Secrets Manager
@@ -74,7 +74,7 @@ one exception to the subnet layout: it composes `modules/estate-ringfenced` and
 one `/20` per ring instead of four tier-per-AZ subnets.
 
 ```bash
-cd deployments/web-app
+cd examples/web-app
 cp terraform.tfvars.example terraform.tfvars
 $EDITOR terraform.tfvars          # at minimum: bastion_allowed_cidrs
 terraform init && terraform apply
@@ -90,7 +90,7 @@ the Ansible repo settings. That is the point of them: the shape is the
 deployment's identity, and it is checked into git rather than living in an
 un-versioned `terraform.tfvars`.
 
-If you need a different shape, use `deployments/custom` — do not edit the fixed
+If you need a different shape, use `examples/custom` — do not edit the fixed
 ones. `custom` mirrors 73 of the estate module's 74 inputs — all but `base_name`,
 which `modules/naming` composes — and adds five of its own (`name_prefix`,
 `environment`, `project`, `owner`, `cost_center`) to feed that module: 78
@@ -98,7 +98,7 @@ variables in total. It is a drop-in replacement for the old repository root, so
 an existing `terraform.tfvars` works there unchanged.
 
 The mirror is **hand-maintained**. A new estate input has to be copied into
-`deployments/custom/variables.tf` and threaded through its `main.tf` by hand or
+`examples/custom/variables.tf` and threaded through its `main.tf` by hand or
 it is simply unreachable from `custom`, with no error to tell you so. That is how
 `servicedesk_db_password` was missed on its first pass: Ansible read a key
 Terraform never wrote, the lookup resolved to `''`, and the app account quietly
@@ -223,7 +223,7 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
 
 ```
 .
-├── deployments/                # ROOT MODULES — run terraform from one of these
+├── examples/                # ROOT MODULES — run terraform from one of these
 │   ├── adds/                   #   AD forest: dc + adc + rodc + client + fileshare, Windows bastion
 │   ├── web-app/                #   Ubuntu web + middleware + db + client, Ubuntu bastion
 │   ├── multi-environment-ring-fencing/
@@ -329,20 +329,20 @@ Choose a deployment and run Terraform **from that directory**.
 
 ```bash
 # An Active Directory forest (2 writable DCs + RODC + client + file server)
-cd deployments/adds
+cd examples/adds
 cp terraform.tfvars.example terraform.tfvars
 # Minimum edits:
 #   bastion_allowed_cidrs  = ["YOUR.ADMIN.IP/32"]
 #   windows_admin_password / dsrm_password   (or export TF_VAR_*)
 
 # ...or a three-tier Ubuntu stack
-cd deployments/web-app
+cd examples/web-app
 cp terraform.tfvars.example terraform.tfvars
 # Minimum edit:
 #   bastion_allowed_cidrs  = ["YOUR.ADMIN.IP/32"]
 
 # ...or full control
-cd deployments/custom
+cd examples/custom
 cp terraform.tfvars.example terraform.tfvars
 # The shape it ships with is a cheap smoke test and runs NEITHER demo app.
 # Section 6b of that file has ready-made role lists for both — uncomment one.
@@ -370,7 +370,7 @@ That is what lets `adds`, `web-app` and `custom` be applied and destroyed withou
 touching one another — there is no shared state and no workspace juggling.
 
 ```bash
-cd deployments/web-app
+cd examples/web-app
 terraform init                                   # uses ./terraform.tfstate
 terraform init -backend-config="path=/secure/loc/terraform.tfstate"   # relocate
 ```
@@ -415,7 +415,7 @@ so neither `var.tags` nor anything else can change them.
 
 AWS-only differences: `Name` (how EC2 shows a resource name; Azure keeps it in the
 resource itself), `Distro=amazon` (no Azure counterpart) and the EKS subnet-discovery
-tags. `deployments/adds` and `deployments/custom` set `publish_ad_domain = true`, so
+tags. `examples/adds` and `examples/custom` set `publish_ad_domain = true`, so
 their Windows hosts carry `ADDomain` / `ADNetBIOS` from `ad_domain_name` (default
 `alcor.co.in`) and `ad_netbios_name` (default: derived, `ALCOR`).
 
@@ -456,7 +456,7 @@ functional and are **not** suffixed (only resource names / `Name` tags are).
   traffic from outside the VPC, which is dropped by the default deny. The upside
   is that a new application port never needs a Terraform change; the cost is no
   internal segmentation. If you want to see segmentation enforced, use
-  `deployments/multi-environment-ring-fencing`, which is the one deployment that
+  `examples/multi-environment-ring-fencing`, which is the one deployment that
   fences its rings from each other.
 - **Encryption.** All root and data EBS volumes are encrypted; a dedicated KMS key with
   rotation is created by default, or supply your own via `kms_key_id`.
@@ -576,14 +576,14 @@ tfvars.
 
 A **Linux** role has to be added in seven files: `modules/estate/variables.tf`,
 `modules/estate-ringfenced/variables.tf` (the `tiers` variable),
-`deployments/custom/variables.tf` (a hand-maintained mirror), and each of
+`examples/custom/variables.tf` (a hand-maintained mirror), and each of
 `modules/compute-{amazonlinux,ubuntu,sles,rhel}/variables.tf`. Because SLES
 carries two releases and RHEL three, that is 22 separate `contains([...])`
 conditions holding the identical list `["db", "web", "middleware", "fileshare",
 "client"]`. Grep for that literal and change every hit.
 
 A **Windows** role is easier: only `modules/estate/variables.tf` and
-`deployments/custom/variables.tf` validate the values. `modules/compute-windows`
+`examples/custom/variables.tf` validate the values. `modules/compute-windows`
 deliberately has no role allow-list — it checks only the ≤10 length and the
 first-entry-must-be-`dc` rule — so an unrecognised Windows role is caught one
 level up or not at all.
@@ -591,9 +591,9 @@ level up or not at all.
 **The lists are append-only in practice.** `for_each` is keyed on the list index
 and the subnet is `subnet_ids[idx % az_count]`, so inserting or reordering an
 entry changes the name *and* the AZ of every server after it — which replaces
-instances you did not intend to touch. In `deployments/web-app`, `middleware` is
+instances you did not intend to touch. In `examples/web-app`, `middleware` is
 therefore the 4th entry even though it sits between web and db logically, and in
-`deployments/adds` the file server is the 5th entry even though it belongs beside
+`examples/adds` the file server is the 5th entry even though it belongs beside
 the client. Both look untidy on purpose.
 
 (SLES and RHEL key on `"<pool>-<idx + 1>"` — `rhel9-1` — rather than a bare
@@ -785,7 +785,7 @@ ssh -i "$KEY" -o ProxyJump=ubuntu@"$BASTION" ubuntu@"$LINUX_IP"     # Ubuntu
 **RDP to a Windows host** (tunnel through the bastion, or use Session Manager):
 
 ```bash
-# In deployments/adds: 1=dc, 2=adc, 3=rodc, 4=client, 5=fileshare.
+# In examples/adds: 1=dc, 2=adc, 3=rodc, 4=client, 5=fileshare.
 WIN_IP=$(terraform output -json windows_private_ips | jq -r '."1"')
 ssh -i "$KEY" -L 3389:"$WIN_IP":3389 ubuntu@"$BASTION"   # then RDP to localhost:3389
 
@@ -929,7 +929,7 @@ are keyed by list position: `amazon-1`, `ubuntu-1`, `sles15-1`, `rhel9-1`, and
 bare `1`/`2`/`3` for Windows. `all_host_private_ips` re-keys those as `win-1`,
 `amazon-1`, … alongside `bastion`, `winbastion` and the control node.
 
-`deployments/adds` adds one output of its own, `windows_fileshare_unc` — the
+`examples/adds` adds one output of its own, `windows_fileshare_unc` — the
 `\\<ip>\data` path of the share `windows-share.yml` publishes on Windows instance
 5.
 
@@ -1010,7 +1010,7 @@ A condensed view of each module's variables (root passes these via the wiring in
 
 ### Running a demo application from `custom`
 
-The shape `deployments/custom/terraform.tfvars.example` ships with is a **smoke
+The shape `examples/custom/terraform.tfvars.example` ships with is a **smoke
 test**: it proves the estate builds and the inventory populates, and it runs
 neither demo app. That failure is silent, which is the trap. Both applications
 resolve their peers as a role group intersected with a distro group —
@@ -1028,7 +1028,7 @@ lists. Uncomment one and comment out the active lines in section 6:
 
 | Recipe | Lists | Result |
 |---|---|---|
-| A — Service Desk | `ubuntu_server_roles = ["web", "middleware", "db", "client"]`, every other family off | The three-tier app from `deployments/web-app`. Also set `servicedesk_db_password` (section 11) or `sdapp` silently falls back to the MySQL root password |
+| A — Service Desk | `ubuntu_server_roles = ["web", "middleware", "db", "client"]`, every other family off | The three-tier app from `examples/web-app`. Also set `servicedesk_db_password` (section 11) or `sdapp` silently falls back to the MySQL root password |
 | B — ZMS microservices | `ubuntu = ["web"]`, `amazon = ["web","db"]`, `sles15 = ["web","db"]`, `rhel9 = ["web","db"]` | The four-distro lab: every service crosses a distro boundary to reach its database. Cannot run on fewer distros — disable one and the services crossing it skip |
 
 Both recipes turn Windows off, but `windows_admin_password` is still required: it
@@ -1039,7 +1039,7 @@ consumes them.
 
 ## Bring-up & apply order
 
-0. `cd deployments/<adds|web-app|multi-environment-ring-fencing|custom>` —
+0. `cd examples/<adds|web-app|multi-environment-ring-fencing|custom>` —
    Terraform is never run from the repository root.
 1. `cp terraform.tfvars.example terraform.tfvars` and set `bastion_allowed_cidrs`
    (+ `windows_admin_password` and `dsrm_password` for `adds` or a Windows-enabled
@@ -1056,7 +1056,7 @@ consumes them.
 ## Tear-down
 
 ```bash
-cd deployments/<the one you applied>
+cd examples/<the one you applied>
 terraform destroy
 ```
 

@@ -9,7 +9,7 @@
 # RELATIONSHIP TO ../estate
 #   ../estate composes a single flat environment: one network, one compute pool
 #   per distro, every host in the same subnets and the same security group. It
-#   backs deployments/adds, web-app and custom. This module is a SIBLING, not a
+#   backs examples/adds, web-app and custom. This module is a SIBLING, not a
 #   replacement. Forking rather than parameterising was deliberate: adding an
 #   environment dimension to ../estate would have put a plan diff in front of
 #   three deployments that are working today, to serve one that is not like them.

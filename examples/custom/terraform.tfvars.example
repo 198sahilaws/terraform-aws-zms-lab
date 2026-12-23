@@ -220,7 +220,7 @@ rhel10_server_roles = [] # e.g. ["web", "client"]
 #
 #  RECIPE A — SERVICE DESK, THREE TIERS ON UBUNTU
 #
-#  Reproduces deployments/web-app inside the custom deployment. Four Ubuntu
+#  Reproduces examples/web-app inside the custom deployment. Four Ubuntu
 #  servers plus the control node and one bastion; nothing else runs.
 #
 #    role_web        gunicorn :8090, HTML only, holds NO database credential

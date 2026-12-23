@@ -3,7 +3,7 @@
 The same three-tier service desk, built two or three times over, each copy in its
 own subnets behind its own security group and unable to reach the others.
 
-Where `deployments/web-app` builds one three-tier stack, this builds N of them
+Where `examples/web-app` builds one three-tier stack, this builds N of them
 and puts a wall between them. The interesting part is not the replication — it
 is that the walls are made of exactly one thing, and you can see what that thing
 is by reading a single line of Terraform.
@@ -151,7 +151,7 @@ The tier list, and Ubuntu-only. The tier list is simultaneously the subnet
 layout, the machine count, the `Role` tags and therefore the Ansible playbook
 selection — changing it changes what this deployment *is*. Adding a distro axis
 on top of the environment axis would make every experiment ambiguous. If you
-need a different shape, use `deployments/custom`.
+need a different shape, use `examples/custom`.
 
 One bastion and one control node, shared, likewise. Per-ring control nodes would
 mean three secrets, three converges and three copies of the cloud-init surface
@@ -166,7 +166,7 @@ not read it as a model for credential separation.
 ## Running it
 
 ```bash
-cd deployments/multi-environment-ring-fencing
+cd examples/multi-environment-ring-fencing
 cp terraform.tfvars.example terraform.tfvars   # or edit the one already here
 # set bastion_allowed_cidrs to your admin IP — as shipped it is not a valid
 # CIDR, so plan will refuse until you change it

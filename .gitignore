@@ -1,14 +1,14 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # ZMS AWS Lab
 #
-# LAYOUT NOTE. Terraform is run from deployments/adds, deployments/web-app and
-# deployments/custom — each is its own root module with its own state, its own
+# LAYOUT NOTE. Terraform is run from examples/adds, examples/web-app and
+# examples/custom — each is its own root module with its own state, its own
 # terraform.tfvars, its own generated .pem and its own connection-details.txt.
 #
 # The Terraform patterns below deliberately have NO leading slash, so git
-# applies them at EVERY depth: `*.tfstate` catches deployments/web-app/
+# applies them at EVERY depth: `*.tfstate` catches examples/web-app/
 # terraform.tfstate exactly as it caught ./terraform.tfstate before the split.
-# Do NOT "fix" this by adding deployments/*/... duplicates — the generic form
+# Do NOT "fix" this by adding examples/*/... duplicates — the generic form
 # already covers every deployment, including ones added later.
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -66,11 +66,11 @@ terraform.rc
 # provider versions for the team, and each root module resolves its own. The
 # negation is explicit so a future broad pattern cannot swallow it by accident.
 !.terraform.lock.hcl
-!deployments/*/.terraform.lock.hcl
+!examples/*/.terraform.lock.hcl
 
 # ── Generated secrets / keys ────────────────────────────────────────────────
 # The keypair module writes the private key into the DEPLOYMENT directory it was
-# applied from (e.g. deployments/web-app/ss-webapp-key-<suffix>.pem, 0600),
+# applied from (e.g. examples/web-app/ss-webapp-key-<suffix>.pem, 0600),
 # unless private_key_path points somewhere else.
 *.pem
 *.ppk

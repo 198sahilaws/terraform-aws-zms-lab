@@ -9,7 +9,7 @@ terraform {
   }
 
   # State is local to THIS deployment directory. Each deployment under
-  # deployments/ owns an independent state file, so they can be applied and
+  # examples/ owns an independent state file, so they can be applied and
   # destroyed without touching each other.
   backend "local" {
     path = "terraform.tfstate"

@@ -3,7 +3,7 @@
 #############################
 #
 # The unopinionated root module: every estate knob is exposed, nothing is fixed.
-# This reproduces the behaviour the repo root had before the deployments/ split,
+# This reproduces the behaviour the repo root had before the deployments/ split (now examples/),
 # so an existing terraform.tfvars works here unchanged.
 #
 # Use this when you want full control. If you want a KNOWN-GOOD estate shape,
