@@ -60,6 +60,15 @@ module "naming" {
   tags        = var.tags
 }
 
+# NetBIOS name: given, or the first DNS label upper-cased and cut to 15
+# characters (alcor.co.in -> ALCOR), without a trailing hyphen. Same rule as the
+# Azure lab's examples and as inventory/group_vars/os_windows.yml.
+locals {
+  ad_netbios_name = (var.ad_netbios_name != "" ? var.ad_netbios_name
+    : replace(upper(substr(split(".", var.ad_domain_name)[0], 0, 15)), "/-+$/", "")
+  )
+}
+
 module "estate" {
   source = "../../modules/estate"
 
@@ -107,7 +116,6 @@ module "estate" {
   windows_instance_type         = var.windows_instance_type
   windows_bastion_instance_type = var.windows_bastion_instance_type
   ansible_control_instance_type = var.ansible_control_instance_type
-  ansible_repo_volume_size      = var.ansible_repo_volume_size
   windows_ami_ssm_parameter     = var.windows_ami_ssm_parameter
 
   create_kms_key   = var.create_kms_key
@@ -124,4 +132,10 @@ module "estate" {
   dsrm_password          = var.dsrm_password
   domain_join_username   = var.domain_join_username
   domain_join_password   = var.domain_join_password
+
+  # The forest. publish_ad_domain tags every Windows host with ADDomain /
+  # ADNetBIOS, which the Ansible AD plays read instead of a hard-coded domain.
+  ad_domain_name    = var.ad_domain_name
+  ad_netbios_name   = local.ad_netbios_name
+  publish_ad_domain = true
 }

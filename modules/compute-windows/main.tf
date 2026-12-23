@@ -34,9 +34,10 @@ locals {
     $ErrorActionPreference = "Continue"
 
     # --- 1. Local admin account used by Ansible over WinRM (FIRST: most critical) --
-    # Single-quoted PowerShell literals so passwords containing $ ` or " are safe.
-    $User = '${var.windows_admin_username}'
-    $Pass = ConvertTo-SecureString '${var.windows_admin_password}' -AsPlainText -Force
+    # Single-quoted PowerShell literals so passwords containing $ ` or " are safe;
+    # a single quote in the value is doubled, which is how such a literal escapes it.
+    $User = '${replace(var.windows_admin_username, "'", "''")}'
+    $Pass = ConvertTo-SecureString '${replace(var.windows_admin_password, "'", "''")}' -AsPlainText -Force
     try {
       if (Get-LocalUser -Name $User -ErrorAction SilentlyContinue) {
         Write-Output "Account $User exists - resetting password"
@@ -177,5 +178,10 @@ resource "aws_instance" "windows" {
     },
     # A "dc"-role Windows server is also flagged as the domain controller.
     each.value.is_dc ? { Domain_Controller = "Enabled" } : {},
+    # The forest the Ansible AD plays build or join (inventory/group_vars/
+    # os_windows.yml reads these). Only set when the deployment publishes a
+    # domain; without them the plays fall back to alcor.co.in / ALCOR. Same
+    # tags, same rule as the Azure lab's compute-windows.
+    { for tk, tv in { ADDomain = var.ad_domain_name, ADNetBIOS = var.ad_netbios_name } : tk => tv if tv != "" },
   )
 }

@@ -12,7 +12,7 @@
 # /var/log/zms-control-bootstrap.log.
 #
 # Templatefile vars used: control_repo_url, control_repo_branch, aws_region,
-# secret_name, secret_arn, estate_tag.
+# secret_name, secret_arn, estate_tag, estate_minutes, bootstrap_minutes.
 #
 # THERE IS DELIBERATELY NO `packages:` BLOCK HERE, and that is the fix for
 # `cloud-init status: error`.
@@ -61,6 +61,41 @@ write_files:
       ANSIBLE_ESTATE=${estate_tag}
       CONTROL_REPO_DIR=/opt/control-repo
 
+  # Cadence (reconverge_minutes). Drop-ins override the interval in the
+  # ansible-*.timer units the bootstrap copies from the Ansible repo, without
+  # editing those files, so a later repo update cannot undo them. They can be
+  # written before the units exist: a drop-in applies whenever its unit loads.
+  # Same mechanism as the Azure lab's cloud-init.
+  #
+  # THE EMPTY ASSIGNMENT RESETS EVERY TRIGGER, not just OnUnitActiveSec:
+  # systemd.timer(5) -- assigning "" to any of OnActiveSec=, OnBootSec=,
+  # OnUnitActiveSec= ... resets the whole list. So each drop-in restates the
+  # unit's boot offset (10 and 2 min, as in the Ansible repo's units) as well
+  # as the interval. Without it the estate timer would keep only "N minutes
+  # after the estate service last ran" -- and a service that never ran never
+  # fires, so the estate would stop converging after a reboot.
+  - path: /etc/systemd/system/ansible-estate.timer.d/10-terraform-cadence.conf
+    permissions: '0644'
+    owner: root:root
+    content: |
+      # Written by Terraform (reconverge_minutes = ${estate_minutes}).
+      # The empty line resets ALL triggers, so the boot offset is restated.
+      [Timer]
+      OnUnitActiveSec=
+      OnBootSec=10min
+      OnUnitActiveSec=${estate_minutes}min
+
+  - path: /etc/systemd/system/ansible-bootstrap.timer.d/10-terraform-cadence.conf
+    permissions: '0644'
+    owner: root:root
+    content: |
+      # Written by Terraform (half of reconverge_minutes, minimum 5).
+      # The empty line resets ALL triggers, so the boot offset is restated.
+      [Timer]
+      OnUnitActiveSec=
+      OnBootSec=2min
+      OnUnitActiveSec=${bootstrap_minutes}min
+
   - path: /usr/local/sbin/zms-control-bootstrap.sh
     permissions: '0755'
     owner: root:root
@@ -107,10 +142,22 @@ write_files:
       fi
 
       # Clone, or fast-forward an existing clone to the pinned branch.
+      #
+      # safe.directory: this script runs as root, but the chown below makes the
+      # clone ubuntu-owned. On any re-run after a failure later in this script
+      # (a galaxy timeout, say), git >= 2.35.2 refuses to touch a repo owned by
+      # another user ("detected dubious ownership"), every retry exits 1, and
+      # the node never finishes bootstrapping. A manual `sudo` re-run escapes
+      # this only because git trusts SUDO_UID; the systemd timer has none.
+      #
+      # checkout -B creates or resets the local branch to origin's in one step,
+      # so a changed control_repo_branch, or a branch that exists only on the
+      # remote, still works on a re-run. Both as in the Azure lab.
+      GIT="git -c safe.directory=$REPO_DIR -C $REPO_DIR"
       if [ -d "$REPO_DIR/.git" ]; then
-        git -C "$REPO_DIR" fetch --prune origin || exit 1
-        git -C "$REPO_DIR" checkout "$REPO_BRANCH" || exit 1
-        git -C "$REPO_DIR" reset --hard "origin/$REPO_BRANCH" || exit 1
+        $GIT fetch --prune origin || exit 1
+        $GIT checkout -B "$REPO_BRANCH" "origin/$REPO_BRANCH" || exit 1
+        $GIT reset --hard "origin/$REPO_BRANCH" || exit 1
       else
         git clone -b "$REPO_BRANCH" "$REPO_URL" "$REPO_DIR" || exit 1
       fi

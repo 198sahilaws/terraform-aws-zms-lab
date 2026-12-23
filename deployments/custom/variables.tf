@@ -565,12 +565,6 @@ variable "ansible_control_instance_type" {
   default     = "t3.medium"
 }
 
-variable "ansible_repo_volume_size" {
-  description = "Size in GiB of the control node's persistent repo EBS volume (mounted at /srv/repos)."
-  type        = number
-  default     = 20
-}
-
 variable "control_repo_url" {
   description = "Git URL the control node clones for its Ansible push config. Empty skips the clone/reconverge automation."
   type        = string
@@ -584,9 +578,9 @@ variable "control_repo_branch" {
 }
 
 variable "reconverge_minutes" {
-  description = "ansible-pull reconverge interval in minutes (used only when control_repo_url is set)."
+  description = "How often the control node converges the estate, in minutes (15-1440). Its own repo refresh runs at half that, minimum 5. Changing it rebuilds the control node. Default 60, as in the Azure lab."
   type        = number
-  default     = 15
+  default     = 60
 }
 
 variable "populate_ansible_secret" {
@@ -638,4 +632,26 @@ variable "samba_password" {
   type        = string
   sensitive   = true
   default     = ""
+}
+
+variable "ad_domain_name" {
+  description = "DNS name of the AD forest the domain controllers build, e.g. corp.example.com. Published as the ADDomain tag on every Windows host. Default alcor.co.in (the forest this lab has always built; the Azure lab's adds example defaults to safemarch.local). Changing it after the forest exists does NOT rename the domain (Ansible only builds a forest once); rebuild the Windows instances instead."
+  type        = string
+  default     = "alcor.co.in"
+
+  validation {
+    condition     = can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$", var.ad_domain_name)) && length(var.ad_domain_name) <= 64
+    error_message = "ad_domain_name must be a lowercase DNS name with at least two labels and at most 64 characters, e.g. corp.example.com (a single-label name such as \"corp\" is not supported by AD DS)."
+  }
+}
+
+variable "ad_netbios_name" {
+  description = "NetBIOS name of the domain, published as the ADNetBIOS tag. Empty (default) uses the first label of ad_domain_name in upper case, cut to 15 characters (alcor.co.in -> ALCOR)."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.ad_netbios_name == "" || can(regex("^[A-Z0-9][A-Z0-9-]{0,14}$", var.ad_netbios_name))
+    error_message = "ad_netbios_name must be 1-15 uppercase letters, digits or hyphens."
+  }
 }

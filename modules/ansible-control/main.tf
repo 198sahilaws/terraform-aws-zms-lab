@@ -69,7 +69,15 @@ resource "aws_iam_role" "control" {
   tags = merge(var.tags, { Name = "${var.name_prefix}-ansible-control-role${local.sfx}" })
 }
 
-# Read-only EC2 for the amazon.aws.aws_ec2 dynamic inventory plugin.
+# Read-only EC2 for the amazon.aws.aws_ec2 dynamic inventory plugin, which needs
+# nothing beyond these three.
+#
+# NOT ec2:DescribeInstanceAttribute. With resources = ["*"] it reads ANY
+# instance's user-data in the account and region -- and compute-windows puts the
+# Windows admin password in user-data, so this node could read the passwords of
+# every other deployment's Windows hosts too. (DescribeInstances cannot be
+# scoped by tag, so the inventory's tag filter, not IAM, keeps estates apart;
+# Azure scopes the equivalent permission to the estate's resource group.)
 data "aws_iam_policy_document" "inventory" {
   statement {
     sid = "Ec2InventoryRead"
@@ -77,7 +85,6 @@ data "aws_iam_policy_document" "inventory" {
       "ec2:DescribeInstances",
       "ec2:DescribeTags",
       "ec2:DescribeRegions",
-      "ec2:DescribeInstanceAttribute",
     ]
     resources = ["*"]
   }
@@ -161,31 +168,22 @@ resource "aws_instance" "control" {
   user_data = templatefile("${path.module}/cloud-init.yaml", {
     control_repo_url    = var.control_repo_url
     control_repo_branch = var.control_repo_branch
-    reconverge_minutes  = var.reconverge_minutes
+    estate_minutes      = var.reconverge_minutes
+    bootstrap_minutes   = max(5, floor(var.reconverge_minutes / 2))
     aws_region          = var.aws_region
     secret_name         = var.secret_name
     secret_arn          = var.secret_arn
     estate_tag          = var.estate_tag
   })
 
+  # OS=linux, Role=ansible-control: the same contract tags as the Azure lab.
+  # The node joins os_linux, so site.yml's Linux baseline also converges the
+  # control node (over SSH to its own private IP, with the estate key). It has
+  # no Distro tag, so its login user comes from the Ansible repo's
+  # inventory/group_vars/role_ansible_control.yml, not from a distro_* file.
   tags = merge(var.tags, {
     Name = "${var.name_prefix}-ansible-control${local.sfx}"
+    OS   = "linux"
     Role = "ansible-control"
   })
-}
-
-resource "aws_ebs_volume" "repos" {
-  availability_zone = data.aws_subnet.selected.availability_zone
-  size              = var.repo_volume_size
-  type              = "gp3"
-  encrypted         = true
-  kms_key_id        = var.kms_key_id
-
-  tags = merge(var.tags, { Name = "${var.name_prefix}-ansible-repos${local.sfx}" })
-}
-
-resource "aws_volume_attachment" "repos" {
-  device_name = "/dev/sdf" # Nitro surfaces this as /dev/nvme1n1
-  volume_id   = aws_ebs_volume.repos.id
-  instance_id = aws_instance.control.id
 }

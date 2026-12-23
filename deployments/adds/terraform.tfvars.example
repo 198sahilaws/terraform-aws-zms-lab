@@ -48,7 +48,6 @@ bastion_allowed_cidrs = ["YOUR.ADMIN.IP/32"]
 windows_instance_type         = "t3.medium"
 windows_bastion_instance_type = "t3.medium"
 ansible_control_instance_type = "t3.medium"
-ansible_repo_volume_size      = 20
 
 # --- Keys & encryption -------------------------------------------------------
 create_kms_key = true
@@ -57,7 +56,7 @@ create_kms_key = true
 # --- Ansible -----------------------------------------------------------------
 control_repo_url    = "https://github.com/198sahilaws/ZMS-AWS-Ansible-2.git"
 control_repo_branch = "main"
-reconverge_minutes  = 15
+reconverge_minutes  = 60
 
 populate_ansible_secret = true
 
@@ -68,6 +67,12 @@ populate_ansible_secret = true
 windows_admin_username = "zmsadmin"
 windows_admin_password = "" # TF_VAR_windows_admin_password
 dsrm_password          = "" # TF_VAR_dsrm_password
+
+# The AD forest. Published as the ADDomain / ADNetBIOS tags on every Windows
+# host; the Ansible AD plays read the tags. ad_netbios_name defaults to the first
+# label upper-cased (alcor.co.in -> ALCOR). Do not change after the forest exists.
+# ad_domain_name  = "alcor.co.in"
+# ad_netbios_name = ""
 
 # Used by windows-domain-join.yml once the forest exists.
 domain_join_username = "ALCOR\\zmsadmin"

@@ -141,7 +141,6 @@ module "ansible_control" {
   subnet_id           = module.network.management_subnet_ids[0]
   key_name            = module.keypair.key_name
   instance_type       = var.ansible_control_instance_type
-  repo_volume_size    = var.ansible_repo_volume_size
   kms_key_id          = local.ebs_kms_key_id
   aws_region          = var.aws_region
   secret_arn          = module.secrets[0].secret_arn
@@ -373,6 +372,9 @@ module "compute_windows" {
   windows_ami_ssm_parameter = var.windows_ami_ssm_parameter
   windows_admin_username    = var.windows_admin_username
   windows_admin_password    = var.windows_admin_password
+
+  ad_domain_name  = var.publish_ad_domain ? var.ad_domain_name : ""
+  ad_netbios_name = var.publish_ad_domain ? var.ad_netbios_name : ""
 }
 
 #############################

@@ -1,0 +1,34 @@
+# Normalize line endings: LF in the repo AND in every checkout, on any OS.
+#
+# Why this matters here, not just for tidiness: Terraform reads these files
+# byte for byte. modules/ansible-control/cloud-init.yaml goes through
+# templatefile() into user_data, and the compute modules carry user-data in
+# heredocs. A checkout with CRLF endings puts "\r" into user_data, so the same
+# commit applied from a Windows (CRLF) and a Linux/LF checkout produces two
+# different user_data values:
+#   - ansible-control has user_data_replace_on_change = true -> the control
+#     node is destroyed and rebuilt;
+#   - every other aws_instance is stopped and started to update user_data.
+# eol=lf overrides core.autocrlf, so a Windows checkout stays LF too.
+* text=auto eol=lf
+
+# Belt-and-suspenders for the files whose bytes reach an instance or a parser.
+*.tf        text eol=lf
+*.tfvars    text eol=lf
+*.example   text eol=lf
+*.hcl       text eol=lf
+*.tftpl     text eol=lf
+*.yaml      text eol=lf
+*.yml       text eol=lf
+*.sh        text eol=lf
+*.ps1       text eol=lf
+*.md        text eol=lf
+
+# Binaries are never normalized or diffed.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.pdf  binary
+*.zip  binary

@@ -90,8 +90,11 @@ resource "aws_subnet" "private_eks" {
   map_public_ip_on_launch = false
 
   tags = merge(var.tags, var.eks_subnet_tags, {
-    Name = "${var.name_prefix}-private-eks-${local.azs[count.index]}${local.sfx}"
-    Tier = "private-eks"
+    # Tier value matches the Azure lab's subnet tier ("private-k8s"). The
+    # resource address and the private_eks_* inputs keep their old names so
+    # existing state and tfvars are untouched; only tag values changed.
+    Name = "${var.name_prefix}-private-k8s-${local.azs[count.index]}${local.sfx}"
+    Tier = "private-k8s"
   })
 }
 

@@ -185,12 +185,13 @@ module "ansible_control" {
 
   name_prefix         = var.base_name
   suffix              = local.stack_suffix
-  tags                = var.tags
+  # AppEnv=shared, as in the Azure lab: the control node belongs to no ring.
+  # It joins appenv_shared, which no Service Desk play targets.
+  tags                = merge(var.tags, { AppEnv = "shared" })
   vpc_id              = module.network.vpc_id
   subnet_id           = module.network.management_subnet_ids[0]
   key_name            = module.keypair.key_name
   instance_type       = var.ansible_control_instance_type
-  repo_volume_size    = var.ansible_repo_volume_size
   kms_key_id          = local.ebs_kms_key_id
   aws_region          = var.aws_region
   secret_arn          = module.secrets[0].secret_arn
@@ -219,7 +220,7 @@ module "bastion" {
 
   name_prefix           = var.base_name
   suffix                = local.stack_suffix
-  tags                  = var.tags
+  tags                  = merge(var.tags, { AppEnv = "shared" }) # no ring, as on Azure
   vpc_id                = module.network.vpc_id
   vpc_cidr              = module.network.vpc_cidr
   subnet_id             = module.network.public_subnet_ids[0]

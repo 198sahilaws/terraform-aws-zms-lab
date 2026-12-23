@@ -37,6 +37,15 @@ module "naming" {
   tags        = var.tags
 }
 
+# NetBIOS name: given, or the first DNS label upper-cased and cut to 15
+# characters (alcor.co.in -> ALCOR), without a trailing hyphen. Same rule as the
+# Azure lab's examples and as inventory/group_vars/os_windows.yml.
+locals {
+  ad_netbios_name = (var.ad_netbios_name != "" ? var.ad_netbios_name
+    : replace(upper(substr(split(".", var.ad_domain_name)[0], 0, 15)), "/-+$/", "")
+  )
+}
+
 module "estate" {
   source = "../../modules/estate"
 
@@ -108,7 +117,6 @@ module "estate" {
   artifact_bucket                = var.artifact_bucket
   enable_ansible_control         = var.enable_ansible_control
   ansible_control_instance_type  = var.ansible_control_instance_type
-  ansible_repo_volume_size       = var.ansible_repo_volume_size
   control_repo_url               = var.control_repo_url
   control_repo_branch            = var.control_repo_branch
   reconverge_minutes             = var.reconverge_minutes
@@ -116,6 +124,12 @@ module "estate" {
   dsrm_password                  = var.dsrm_password
   domain_join_username           = var.domain_join_username
   domain_join_password           = var.domain_join_password
+
+  # The forest. publish_ad_domain tags every Windows host with ADDomain /
+  # ADNetBIOS, which the Ansible AD plays read instead of a hard-coded domain.
+  ad_domain_name    = var.ad_domain_name
+  ad_netbios_name   = local.ad_netbios_name
+  publish_ad_domain = true
   mysql_root_password            = var.mysql_root_password
   servicedesk_db_password        = var.servicedesk_db_password
   samba_password                 = var.samba_password

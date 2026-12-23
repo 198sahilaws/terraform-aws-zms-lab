@@ -409,12 +409,11 @@ windows_admin_password = "ChangeMe-Str0ng!Passw0rd"
 ###############################################################################
 
 enable_ansible_control   = true
-ansible_repo_volume_size = 20 # GiB, persistent /srv/repos volume
 
 # Git repo the control node clones and converges from.
 control_repo_url    = "https://github.com/198sahilaws/ZMS-AWS-Ansible-2.git"
 control_repo_branch = "main"
-reconverge_minutes  = 15
+reconverge_minutes  = 60
 
 # Populate the consolidated credentials secret from the values in this file.
 # Set to false to create an empty container and supply the JSON out of band.
@@ -428,6 +427,8 @@ populate_ansible_secret = true
 #     All optional (default empty) — prefer TF_VAR_* env vars over committing.
 ###############################################################################
 
+# ad_domain_name       = "alcor.co.in"             # ADDomain tag -> forest the AD plays build/join
+# ad_netbios_name      = ""                        # ADNetBIOS tag; empty = first label upper-cased
 # dsrm_password        = "..."                     # windows-adds / windows-adc / windows-rodc
 # domain_join_username = "ALCOR\\joinadmin"        # windows-adc / windows-rodc / windows-domain-join
 # domain_join_password = "..."                     # windows-adc / windows-rodc / windows-domain-join

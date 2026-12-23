@@ -58,17 +58,35 @@ resource "aws_instance" "bastion" {
   # First-boot: ensure the SSM agent runs, set the local admin account, and make
   # sure RDP is enabled. No WinRM listener — this host is for human RDP only and
   # is deliberately NOT managed by Ansible.
+  #
+  # Single-quoted PowerShell literals, as in compute-windows: inside double
+  # quotes PowerShell expands $name, so a password such as "P@ss$word1" became
+  # "P@ss" (an undefined $word1), New-LocalUser rejected it for complexity, no
+  # account was created, and RDP never accepted the password you set. A single
+  # quote in the value is doubled, which is how a single-quoted literal escapes it.
+  # The account is (re)added to Administrators on both paths: previously only a
+  # newly created account was, so an existing non-admin account stayed unusable.
   user_data = <<-POWERSHELL
     <powershell>
+    Start-Transcript -Path "C:\Windows\Temp\winbastion-bootstrap.log" -Append
+    $ErrorActionPreference = "Continue"
     Set-Service -Name AmazonSSMAgent -StartupType Automatic
     Start-Service AmazonSSMAgent
-    $User = "${var.admin_username}"
-    $Pass = ConvertTo-SecureString "${var.admin_password}" -AsPlainText -Force
-    if (Get-LocalUser -Name $User -ErrorAction SilentlyContinue) {
-      Set-LocalUser -Name $User -Password $Pass
-    } else {
-      New-LocalUser -Name $User -Password $Pass -PasswordNeverExpires -AccountNeverExpires
-      Add-LocalGroupMember -Group "Administrators" -Member $User
+    $User = '${replace(var.admin_username, "'", "''")}'
+    $Pass = ConvertTo-SecureString '${replace(var.admin_password, "'", "''")}' -AsPlainText -Force
+    try {
+      if (Get-LocalUser -Name $User -ErrorAction SilentlyContinue) {
+        Set-LocalUser -Name $User -Password $Pass -PasswordNeverExpires $true
+      } else {
+        New-LocalUser -Name $User -Password $Pass -PasswordNeverExpires -AccountNeverExpires
+      }
+      Enable-LocalUser -Name $User
+      if (-not (Get-LocalGroupMember -Group 'Administrators' -Member $User -ErrorAction SilentlyContinue)) {
+        Add-LocalGroupMember -Group 'Administrators' -Member $User
+      }
+      Write-Output "Local admin account ready: $User"
+    } catch {
+      Write-Output "ERROR configuring local admin account: $($_.Exception.Message)"
     }
     Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name 'fDenyTSConnections' -Value 0
     Enable-NetFirewallRule -DisplayGroup "Remote Desktop"

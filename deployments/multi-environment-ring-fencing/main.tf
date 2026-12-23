@@ -112,7 +112,6 @@ module "estate" {
   ubuntu_instance_type          = var.ubuntu_instance_type
   bastion_instance_type         = var.bastion_instance_type
   ansible_control_instance_type = var.ansible_control_instance_type
-  ansible_repo_volume_size      = var.ansible_repo_volume_size
 
   ubuntu_ami_ssm_parameter = var.ubuntu_ami_ssm_parameter
 

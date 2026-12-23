@@ -93,3 +93,25 @@ variable "windows_ami_ssm_parameter" {
   type        = string
   default     = "/aws/service/ami-windows-latest/Windows_Server-2022-English-Full-Base"
 }
+
+variable "ad_domain_name" {
+  description = "AD DNS domain to publish on every Windows host as the ADDomain tag, which the Ansible AD plays use as the forest to build or join. Empty (default) sets no tag and the plays fall back to alcor.co.in."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.ad_domain_name == "" || can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$", var.ad_domain_name))
+    error_message = "ad_domain_name must be a lowercase DNS name with at least two labels, e.g. corp.example.com."
+  }
+}
+
+variable "ad_netbios_name" {
+  description = "NetBIOS domain name to publish as the ADNetBIOS tag. Empty sets no tag; the Ansible play then derives it from the first label of the domain."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.ad_netbios_name == "" || can(regex("^[A-Z0-9][A-Z0-9-]{0,14}$", var.ad_netbios_name))
+    error_message = "ad_netbios_name must be 1-15 uppercase letters, digits or hyphens."
+  }
+}

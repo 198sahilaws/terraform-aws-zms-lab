@@ -118,12 +118,6 @@ variable "ansible_control_instance_type" {
   default     = "t3.medium"
 }
 
-variable "ansible_repo_volume_size" {
-  description = "Size in GiB of the control node's persistent repo EBS volume."
-  type        = number
-  default     = 20
-}
-
 variable "ubuntu_ami_ssm_parameter" {
   description = "SSM public parameter resolving to the Ubuntu AMI."
   type        = string
@@ -169,9 +163,9 @@ variable "control_repo_branch" {
 }
 
 variable "reconverge_minutes" {
-  description = "Reconverge interval in minutes."
+  description = "How often the control node converges the estate, in minutes (15-1440). Its own repo refresh runs at half that, minimum 5. Changing it rebuilds the control node. Default 60, as in the Azure lab."
   type        = number
-  default     = 15
+  default     = 60
 }
 
 variable "populate_ansible_secret" {

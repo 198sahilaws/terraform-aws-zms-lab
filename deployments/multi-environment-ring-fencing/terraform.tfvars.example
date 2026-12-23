@@ -95,7 +95,6 @@ bastion_instance_type = "t3.micro"
 # This control node converges every ring, so it works harder than in a
 # single-environment estate.
 ansible_control_instance_type = "t3.medium"
-ansible_repo_volume_size      = 20
 
 # --- Keys & encryption -------------------------------------------------------
 create_kms_key = true
@@ -104,7 +103,7 @@ create_kms_key = true
 # --- Ansible -----------------------------------------------------------------
 control_repo_url    = "https://github.com/198sahilaws/ZMS-AWS-Ansible-2.git"
 control_repo_branch = "main"
-reconverge_minutes  = 15
+reconverge_minutes  = 60
 
 populate_ansible_secret = true
 

@@ -53,12 +53,6 @@ variable "root_volume_size" {
   default     = 20
 }
 
-variable "repo_volume_size" {
-  description = "Size in GiB of the persistent repo EBS volume mounted at /srv/repos."
-  type        = number
-  default     = 20
-}
-
 variable "kms_key_id" {
   description = "KMS key ARN/ID for EBS encryption. Null uses the account default EBS key."
   type        = string
@@ -95,19 +89,24 @@ variable "estate_tag" {
 }
 
 variable "control_repo_url" {
-  description = "Optional Git URL for ansible-pull. Empty skips the pull cron."
+  description = "Git URL of the Ansible repo the control node clones to /opt/control-repo and pushes from. Empty installs Ansible but configures no automation."
   type        = string
   default     = ""
 }
 
 variable "control_repo_branch" {
-  description = "Branch/checkout for ansible-pull."
+  description = "Branch of control_repo_url the control node tracks."
   type        = string
   default     = "main"
 }
 
 variable "reconverge_minutes" {
-  description = "ansible-pull reconverge interval in minutes (when control_repo_url is set)."
+  description = "How often the control node converges the estate (ansible-estate.timer, OnUnitActiveSec). The repo refresh and self-converge (ansible-bootstrap.timer) runs at half that interval, minimum 5 minutes (60 -> 60/30, the Ansible repo's own defaults). Applied as systemd drop-ins written by cloud-init, so the unit files in the Ansible repo stay unchanged. Part of user_data: changing it rebuilds the control node. Same variable and default as the Azure lab."
   type        = number
-  default     = 15
+  default     = 60
+
+  validation {
+    condition     = var.reconverge_minutes == floor(var.reconverge_minutes) && var.reconverge_minutes >= 15 && var.reconverge_minutes <= 1440
+    error_message = "reconverge_minutes must be a whole number from 15 to 1440."
+  }
 }

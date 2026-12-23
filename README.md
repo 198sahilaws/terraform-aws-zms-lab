@@ -206,7 +206,7 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
      ├─ keypair ──▶ TLS key pair + aws_key_pair + local .pem (bastion + all Linux hosts)
      ├─ deployment ▶ instance IAM role/profile (SSM core for Session Manager access)
      ├─ secrets ──▶ one consolidated Secrets Manager secret (JSON: SSH key + WinRM account)
-     ├─ ansible-control ▶ control node in the management subnet: SG, IAM, repo EBS
+     ├─ ansible-control ▶ control node in the management subnet: SG, IAM, instance
      ├─ bastion ──▶ Ubuntu jump host in a public subnet (only SSH ingress)
      ├─ bastion-windows ▶ optional Windows jump host in a public subnet (RDP)
      ├─ compute-amazonlinux ▶ Amazon Linux 2023, private
@@ -279,7 +279,7 @@ down into the estate.
 | `keypair` | Generates an SSH key pair; writes the private key locally; optional SSM mirror. | `tls_private_key`, `aws_key_pair`, `local_sensitive_file`, optional `aws_ssm_parameter` |
 | `deployment` | IAM instance profile for managed hosts: SSM core (+ scoped S3 read). | `aws_iam_role`, `aws_iam_role_policy_attachment`, optional `aws_iam_role_policy`, `aws_iam_instance_profile` |
 | `secrets` | One consolidated Secrets Manager secret (JSON: SSH key + WinRM account). | `aws_secretsmanager_secret`, optional `aws_secretsmanager_secret_version` |
-| `ansible-control` | Private control node + IAM (EC2 inventory + secrets read + SSM core) + repo EBS. | `aws_security_group`, `aws_iam_role`/policies/profile, `aws_instance`, `aws_ebs_volume` + attachment |
+| `ansible-control` | Private control node + IAM (EC2 inventory + secrets read + SSM core). | `aws_security_group`, `aws_iam_role`/policies/profile, `aws_instance` |
 | `bastion` | Ubuntu jump host in a public subnet; the only public SSH ingress. | `aws_security_group`, `aws_instance`, `aws_eip` |
 | `bastion-windows` | Optional Windows jump host in a public subnet; RDP entry point. Tagged `OS=bastion` so Ansible never targets it. | `aws_security_group`, `aws_instance`, `aws_eip` |
 | `compute-amazonlinux` | Amazon Linux 2023 workloads, private. AMI via SSM public parameter. | `aws_security_group`, `aws_instance` (for_each), `aws_ssm_parameter` |
@@ -390,16 +390,41 @@ Operational notes for local state:
 The `naming` module is the single source of truth. It produces:
 
 - **`base_name`** = `lower("{name_prefix}-{environment}")`, e.g. `zms-dev`.
-- **`tags`** = `merge(standard_tags, var.tags)` — the standard set is `Environment`,
-  `Owner`, `Project`, `ManagedBy = "Terraform"`, `CostCenter`, each driven by its own
-  variable; arbitrary user `tags` are merged on top.
+- **`tags`** = `merge(standard_tags, var.tags, { ManagedBy = "Terraform" })` — the
+  standard set is `Environment`, `Owner`, `Project`, `ManagedBy = "Terraform"`,
+  `CostCenter`, each driven by its own variable; arbitrary user `tags` are merged on
+  top, except `ManagedBy`, which the inventory filters on and nothing can override.
+
+### Tag contract (identical to the Azure lab)
+
+These keys and values are shared with `zms-azure-terraform-lab`, so the two Ansible
+repos build the same inventory groups (`os_*`, `distro_*`, `osver_*`, `role_*`,
+`env_*`, `appenv_*`) from them. Contract tags are merged **last** on every instance,
+so neither `var.tags` nor anything else can change them.
+
+| Host | Tags |
+|---|---|
+| Every resource | `Environment`, `Owner`, `Project`, `ManagedBy=Terraform`, `CostCenter` |
+| Linux workload | `OS=linux`, `Distro=ubuntu\|rhel\|sles\|amazon`, `Role`, `OSVersion` (rhel 8/9/10, sles 15/16) |
+| Windows workload | `OS=windows`, `Role`, `Domain_Controller=Enabled` (dc/adc/rodc), `ADDomain` + `ADNetBIOS` (when `publish_ad_domain`) |
+| Ansible control node | `OS=linux`, `Role=ansible-control` (no `Distro`) |
+| Linux bastion | `Role=bastion` (no `OS`) |
+| Windows bastion | `OS=bastion`, `Role=bastion` |
+| Ring-fencing | `AppEnv=<ring>` on ring hosts, `AppEnv=shared` on the control node and bastion |
+| Subnets | `Tier=public\|private-app\|private-k8s\|management` (ring tiers in ring-fencing) |
+
+AWS-only differences: `Name` (how EC2 shows a resource name; Azure keeps it in the
+resource itself), `Distro=amazon` (no Azure counterpart) and the EKS subnet-discovery
+tags. `deployments/adds` and `deployments/custom` set `publish_ad_domain = true`, so
+their Windows hosts carry `ADDomain` / `ADNetBIOS` from `ad_domain_name` (default
+`alcor.co.in`) and `ad_netbios_name` (default: derived, `ALCOR`).
 
 Tags are applied **two ways** for full coverage:
 
 1. Provider **`default_tags`** (in `providers.tf`) — applied automatically to every
    taggable resource.
-2. Resource-level **`merge(var.tags, { Name = "..." })`** — adds per-resource `Name`,
-   `Tier`, `OS`, `Role` tags.
+2. Resource-level **`merge(var.tags, { Name = "...", ... })`** — adds the per-resource
+   `Name` and the contract tags above.
 
 To rename or retag the whole estate, change `name_prefix`, `environment`, or `tags`
 in `terraform.tfvars` — nothing else.
@@ -682,10 +707,13 @@ package and configuration management. This stack provisions a dedicated control 
 plus everything a push-based flow needs (`enable_ansible_control`, default `true`):
 
 - **Control node (`modules/ansible-control`).** An Ubuntu host in the dedicated
-  **management** subnet (private, no public IP), IMDSv2, KMS-encrypted root, plus a
-  persistent encrypted EBS "repo" volume mounted at `/srv/repos`. `cloud-init` installs
-  ansible-core and, if `control_repo_url` is set, schedules an `ansible-pull` reconverge
-  every `reconverge_minutes`. Reach it via the bastion (admin SSH) or Session Manager
+  **management** subnet (private, no public IP), IMDSv2, KMS-encrypted root. It holds
+  no state worth keeping: the repo is cloned to `/opt/control-repo` on the root disk and
+  the SSH key comes from Secrets Manager, so replacing the node is safe. `cloud-init`
+  installs ansible-core and, if `control_repo_url` is set, clones the repo and enables
+  two timers: the estate push every `reconverge_minutes` (default 60) and the node's own
+  refresh at half that (minimum 5), set through systemd drop-ins as in the Azure lab.
+  Reach it via the bastion (admin SSH) or Session Manager
   (it carries `AmazonSSMManagedInstanceCore`).
 - **Dynamic inventory + secrets IAM.** A dedicated role grants `ec2:Describe*` (for the
   `amazon.aws.aws_ec2` inventory plugin) and `secretsmanager:GetSecretValue` scoped to
@@ -868,10 +896,9 @@ requires. On Linux/macOS the equivalent is `chmod 600 <key_name>.pem`.
 | `artifact_bucket` | string | `""` | Optional S3 artifact bucket (scoped read). |
 | `enable_ansible_control` | bool | `true` | Create control node, secrets, push paths. |
 | `ansible_control_instance_type` | string | `t3.medium` | Control node size. |
-| `ansible_repo_volume_size` | number | `20` | Repo EBS volume size (GiB). |
 | `control_repo_url` | string | `…/ZMS-AWS-Ansible-2.git` | Git URL the control node clones for its Ansible config (empty skips it). |
-| `control_repo_branch` | string | `main` | `ansible-pull` branch. |
-| `reconverge_minutes` | number | `15` | `ansible-pull` interval (when URL set). |
+| `control_repo_branch` | string | `main` | Branch the control node tracks. |
+| `reconverge_minutes` | number | `60` | Estate converge interval in minutes (15-1440); the node's own refresh runs at half. Changing it rebuilds the control node. |
 | `populate_ansible_secret` | bool | `true` | Write the consolidated secret JSON (SSH key + WinRM account) from Terraform. |
 
 Each `*_server_roles` list has one entry per server, up to 10; an empty list is
@@ -933,7 +960,7 @@ A condensed view of each module's variables (root passes these via the wiring in
   `winrm_password`, `set_secret`, `recovery_window_in_days`.
 - **ansible-control** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
   `subnet_id`, `bastion_security_group_id`, `key_name`, `ami_ssm_parameter`,
-  `instance_type`, `root_volume_size`, `repo_volume_size`, `kms_key_id`, `aws_region`,
+  `instance_type`, `root_volume_size`, `kms_key_id`, `aws_region`,
   `attach_secrets_policy`, `secret_arn`, `secret_name`, `control_repo_url`,
   `control_repo_branch`, `reconverge_minutes`.
 - **bastion** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`, `subnet_id`,
@@ -978,7 +1005,7 @@ A condensed view of each module's variables (root passes these via the wiring in
 | Spread servers over more AZs | `availability_zones` (round-robin follows automatically; `az_count` is **not** a root input here — the compute modules derive it as `length(subnet_ids)`) |
 | Lock down / open SSH source | `bastion_allowed_cidrs` |
 | Disable the Ansible control node | `enable_ansible_control = false` |
-| Auto-pull Ansible content | `control_repo_url`, `control_repo_branch`, `reconverge_minutes` |
+| Ansible automation (clone + timers) | `control_repo_url`, `control_repo_branch`, `reconverge_minutes` |
 | Give Ansible artifact access | `artifact_bucket` (scoped S3 read on instances) |
 
 ### Running a demo application from `custom`

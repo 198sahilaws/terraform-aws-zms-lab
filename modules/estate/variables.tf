@@ -106,6 +106,24 @@ variable "private_dns_zone_name" {
   default     = "internal.example.local"
 }
 
+variable "ad_domain_name" {
+  description = "The AD forest name the Ansible windows-adds play builds. With publish_ad_domain, it is tagged on every Windows host (ADDomain) for Ansible to read. Same variable as the Azure lab's estate module."
+  type        = string
+  default     = "alcor.co.in"
+}
+
+variable "publish_ad_domain" {
+  description = "Tag every Windows host with ADDomain = ad_domain_name and ADNetBIOS = ad_netbios_name, so the Ansible AD plays build and join that forest instead of their built-in alcor.co.in. Off by default (no ADDomain / ADNetBIOS tags); deployments/adds and deployments/custom turn it on."
+  type        = bool
+  default     = false
+}
+
+variable "ad_netbios_name" {
+  description = "NetBIOS name published with publish_ad_domain. Empty derives it in Ansible from the first label of ad_domain_name (upper case, at most 15 characters)."
+  type        = string
+  default     = ""
+}
+
 variable "private_dns_force_destroy" {
   description = "Delete all records before destroying the private hosted zone (avoids HostedZoneNotEmpty on terraform destroy)."
   type        = bool
@@ -532,12 +550,6 @@ variable "ansible_control_instance_type" {
   default     = "t3.medium"
 }
 
-variable "ansible_repo_volume_size" {
-  description = "Size in GiB of the control node's persistent repo EBS volume (mounted at /srv/repos)."
-  type        = number
-  default     = 20
-}
-
 variable "control_repo_url" {
   description = "Git URL the control node clones for its Ansible push config. Empty skips the clone/reconverge automation."
   type        = string
@@ -551,9 +563,9 @@ variable "control_repo_branch" {
 }
 
 variable "reconverge_minutes" {
-  description = "ansible-pull reconverge interval in minutes (used only when control_repo_url is set)."
+  description = "How often the control node converges the estate, in minutes (15-1440). Its own repo refresh runs at half that, minimum 5. Changing it rebuilds the control node. Default 60, as in the Azure lab."
   type        = number
-  default     = 15
+  default     = 60
 }
 
 variable "populate_ansible_secret" {
