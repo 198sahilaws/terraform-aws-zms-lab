@@ -38,7 +38,7 @@
 #     open to the estate.
 #   * "adc" is a SEPARATE role from "dc" on purpose. windows-adds.yml runs
 #     microsoft.ad.domain (create-forest) against EVERY host in role_dc, so two
-#     hosts tagged Role=dc would each try to build alcor.co.in independently.
+#     hosts tagged Role=dc would each try to build safemarch.local independently.
 #     role_adc is promoted into the EXISTING forest instead.
 #   * Every Linux compute pool is off. The Ansible control node is still an
 #     Ubuntu host — it is infrastructure, not a managed workload.
@@ -62,7 +62,7 @@ module "naming" {
 }
 
 # NetBIOS name: given, or the first DNS label upper-cased and cut to 15
-# characters (alcor.co.in -> ALCOR), without a trailing hyphen. Same rule as the
+# characters (safemarch.local -> SAFEMARCH), without a trailing hyphen. Same rule as the
 # Azure lab's examples and as inventory/group_vars/os_windows.yml.
 locals {
   ad_netbios_name = (var.ad_netbios_name != "" ? var.ad_netbios_name
@@ -109,9 +109,10 @@ module "estate" {
   single_nat_gateway    = var.single_nat_gateway
   bastion_allowed_cidrs = var.bastion_allowed_cidrs
 
-  # Kept aligned with the AD forest name the playbooks build. The private zone
-  # holds A records only; it is NOT the AD DNS. Domain-joined hosts point at the
-  # DC itself, because AmazonProvidedDNS has no _ldap._tcp.dc._msdcs SRV records.
+  # Default "": no Route 53 zone, as in the Azure lab's adds example. The DCs
+  # are the DNS for the forest (domain-joined hosts point at the dc), and a
+  # private zone named like the forest would shadow them for anything that asks
+  # the VPC resolver. The estate warns at plan time if the two names match.
   private_dns_zone_name = var.private_dns_zone_name
 
   windows_instance_type         = var.windows_instance_type

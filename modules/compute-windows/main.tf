@@ -22,15 +22,15 @@ locals {
   # state) silently skipped account creation. Each stage is now wrapped in
   # try/catch, the account is created FIRST, and errors are logged, not fatal.
   # The script itself is winrm-bootstrap.ps1.tftpl next to this file, a plain
-  # PowerShell file an editor can highlight and a reviewer can diff (as in the
-  # Azure lab's compute module). It renders byte-for-byte to what the inline
-  # heredoc it replaced produced, so moving it changed no instance's user_data.
-  # Keep it that way: any byte changed in the template (including line endings,
-  # which .gitattributes pins to LF) changes user_data on EVERY Windows instance,
-  # and AWS stops and starts each one to apply it.
+  # PowerShell file an editor can highlight and a reviewer can diff. It holds
+  # no password: it reads it at first boot from admin_secret_id with the
+  # instance's role (decision D5). Any byte changed in the template (line
+  # endings included, which .gitattributes pins to LF) changes user_data on
+  # EVERY Windows instance, and AWS stops and starts each one to apply it.
   user_data = templatefile("${path.module}/winrm-bootstrap.ps1.tftpl", {
-    admin_username = var.windows_admin_username
-    admin_password = var.windows_admin_password
+    admin_username  = var.windows_admin_username
+    admin_secret_id = var.admin_secret_id
+    aws_region      = var.aws_region
   })
 }
 
@@ -105,7 +105,7 @@ resource "aws_instance" "windows" {
     each.value.is_dc ? { Domain_Controller = "Enabled" } : {},
     # The forest the Ansible AD plays build or join (inventory/group_vars/
     # os_windows.yml reads these). Only set when the deployment publishes a
-    # domain; without them the plays fall back to alcor.co.in / ALCOR. Same
+    # domain; without them the plays fall back to safemarch.local / SAFEMARCH. Same
     # tags, same rule as the Azure lab's compute-windows.
     { for tk, tv in { ADDomain = var.ad_domain_name, ADNetBIOS = var.ad_netbios_name } : tk => tv if tv != "" },
   )

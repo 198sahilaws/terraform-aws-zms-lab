@@ -106,11 +106,9 @@ resource "aws_instance" "bastion" {
   # bastion gets the listener when it is rebuilt or by running the same lines
   # by hand.
   #
-  # Single-quoted PowerShell literals, as in compute-windows: inside double
-  # quotes PowerShell expands $name, so a password such as "P@ss$word1" became
-  # "P@ss" (an undefined $word1), New-LocalUser rejected it for complexity, no
-  # account was created, and RDP never accepted the password you set. A single
-  # quote in the value is doubled, which is how a single-quoted literal escapes it.
+  # The user name is a single-quoted PowerShell literal (a single quote in the
+  # value is doubled). The password is not in user-data at all: the script
+  # reads it from Secrets Manager (decision D5), so $ ` " in it are harmless.
   # The account is (re)added to Administrators on both paths: previously only a
   # newly created account was, so an existing non-admin account stayed unusable.
   user_data = <<-POWERSHELL
@@ -120,7 +118,19 @@ resource "aws_instance" "bastion" {
     Set-Service -Name AmazonSSMAgent -StartupType Automatic
     Start-Service AmazonSSMAgent
     $User = '${replace(var.admin_username, "'", "''")}'
-    $Pass = ConvertTo-SecureString '${replace(var.admin_password, "'", "''")}' -AsPlainText -Force
+    # The password is NOT in this script (decision D5): it is read at first
+    # boot from the secret that holds only the Windows admin password, with
+    # this instance's role (modules/windows-credential). Never written to the
+    # transcript.
+    $Pass = $null
+    for ($i = 1; $i -le 30 -and -not $Pass; $i++) {
+      try {
+        $Pass = ConvertTo-SecureString ((Get-SECSecretValue -SecretId '${var.admin_secret_id}' -Region '${var.aws_region}' -ErrorAction Stop).SecretString) -AsPlainText -Force
+      } catch {
+        Write-Output "Waiting for the admin password secret (attempt $i of 30): $($_.Exception.Message)"
+        Start-Sleep -Seconds 10
+      }
+    }
     try {
       if (Get-LocalUser -Name $User -ErrorAction SilentlyContinue) {
         Set-LocalUser -Name $User -Password $Pass -PasswordNeverExpires $true

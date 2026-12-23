@@ -44,7 +44,7 @@ variable "dsrm_password" {
 }
 
 variable "domain_join_username" {
-  description = "Domain-join account (e.g. ALCOR\\joinadmin) stored under domain_join_username."
+  description = "Domain-join account (e.g. SAFEMARCH\\joinadmin) stored under domain_join_username."
   type        = string
   default     = ""
   sensitive   = true

@@ -115,7 +115,7 @@ shared the MySQL root password.
 one `dc` and one `adc` rather than two `dc`s. The Ansible playbook
 `windows-adds.yml` runs `microsoft.ad.domain`, which **creates a forest**, against
 every host in `role_dc` — so two hosts tagged `Role=dc` would each build their own
-`alcor.co.in` rather than one joining the other. `role_adc` is promoted into the
+`safemarch.local` rather than one joining the other. `role_adc` is promoted into the
 **existing** forest by `windows-adc.yml` (`microsoft.ad.domain_controller`,
 writable). The estate module rejects a second `dc` (and a second `adc` or `rodc`).
 
@@ -185,9 +185,9 @@ SMB: the Windows SG already admits every port from the whole VPC.
    └─────────────────────────┘
 
    VPC endpoints: ssm, ssmmessages, ec2messages, ec2 (interface) + s3 (gateway)
-   Route 53 private zone: A record per host — bastion, winbastion, amazon-N, ubuntu-N,
-                          sles15-N/sles16-N, rhel8-N/rhel9-N/rhel10-N, win-N,
-                          ansible-control, repo  (there is no "linux-" prefix)
+   Route 53 private zone: A record per host — bastion, winbastion, ansible-control,
+                          repo, and every linux_hosts / windows_hosts key
+                          (none in examples/adds: the DCs are its DNS)
 ```
 
 Management push paths. These are **not** SG-to-SG rules — the repo contains no
@@ -354,8 +354,8 @@ cp secrets.auto.tfvars.example secrets.auto.tfvars
 cd examples/custom
 cp terraform.tfvars.example terraform.tfvars
 cp secrets.auto.tfvars.example secrets.auto.tfvars   # windows_admin_password is always required
-# The shape it ships with is a cheap smoke test and runs NEITHER demo app.
-# Section 6b of that file has ready-made role lists for both — uncomment one.
+# The shape it ships with is a cheap smoke test and does not run the Service Desk.
+# Section 6b of that file has a ready-made Service Desk host map — uncomment it.
 
 terraform init
 terraform plan
@@ -427,7 +427,7 @@ AWS-only differences: `Name` (how EC2 shows a resource name; Azure keeps it in t
 resource itself), `Distro=amazon` (no Azure counterpart) and the EKS subnet-discovery
 tags. `examples/adds` and `examples/custom` set `publish_ad_domain = true`, so
 their Windows hosts carry `ADDomain` / `ADNetBIOS` from `ad_domain_name` (default
-`alcor.co.in`) and `ad_netbios_name` (default: derived, `ALCOR`).
+`safemarch.local`) and `ad_netbios_name` (default: derived, `SAFEMARCH`).
 
 Tags are applied **two ways** for full coverage:
 
@@ -476,6 +476,34 @@ functional and are **not** suffixed (only resource names / `Name` tags are).
   public internet; Session Manager works without open ports.
 - **No secrets in code.** The Windows password and generated private key are
   `sensitive`; the password has no default; secret values live in Secrets Manager.
+  `terraform plan` rejects a weak `windows_admin_password` (fewer than 8
+  characters, fewer than 3 character classes, or containing the user name)
+  whenever the estate has Windows hosts or the Windows bastion.
+
+### Windows admin password
+
+On Azure the platform creates the Windows local admin from the VM's
+`admin_password`, so the password is never in custom data. EC2 has no such
+setting, and the Windows first-boot scripts used to carry the password inline,
+readable by anyone in the account with `ec2:DescribeInstanceAttribute` and by
+any process on the host. Now (`modules/windows-credential`):
+
+- a Secrets Manager secret holds **only** the admin password (output
+  `windows_admin_secret_arn`), not the consolidated Ansible secret;
+- the Windows workloads and the Windows bastion get their **own instance role**:
+  SSM core, read of that one secret, and the artifact bucket if set. The Linux
+  hosts keep the shared role, which cannot read it;
+- the first-boot script reads the password with `Get-SECSecretValue` (AWS Tools
+  for PowerShell ship on the Amazon Windows AMIs), retrying for up to five
+  minutes while the role's credentials appear, and never writes it to the
+  transcript.
+
+On an existing estate the change stops and starts every Windows instance once
+(new `user_data`) and swaps its instance profile in place. The script runs at
+first boot only, so existing accounts are untouched; a rebuilt host reads the
+secret. Changing `windows_admin_password` later updates the secret and the
+consolidated Ansible secret, not running hosts:
+`playbooks/windows-reset-admin.yml` in the Ansible repo pushes it to them.
 
 ---
 
@@ -533,6 +561,20 @@ Each host's record is its host key (as in the Azure lab), so the record names ar
 unique across both maps (checked at plan time), which is what keeps the merged
 record map from colliding. The ring-fenced estate names its records
 `<ring>-<tier>` (`prod-web`).
+
+`private_dns_zone_name = ""` creates **no zone and no records**, as in the Azure lab.
+`examples/adds` defaults to that: its domain controllers are the forest's DNS, and a
+Route 53 zone named like the forest (it used to be `alcor.co.in`) would answer for
+that name instead of them for anything that asks the VPC resolver. `terraform plan`
+warns (check `dns_zone_vs_ad_forest`) if a zone and the forest share a name in an
+estate with a `dc`. Moving an existing `adds` estate to the new default deletes its
+zone and records.
+
+**Default AD forest: `safemarch.local`** (NetBIOS `SAFEMARCH`), as in the Azure lab,
+in `examples/adds`, `examples/custom`, the estate module and the Ansible fallback.
+The lab built `alcor.co.in` before. To keep an existing forest, set
+`ad_domain_name = "alcor.co.in"` in that estate's `terraform.tfvars`; otherwise the
+next apply retags the Windows hosts and Ansible builds `safemarch.local`.
 
 ---
 
@@ -662,9 +704,10 @@ The practical consequence, which is easy to get wrong in the other direction:
 — all already reachable estate-wide the moment the process listens. It is a lab
 posture, not a production one; do not copy it into something real.
 
-First-boot `user_data` on Windows ensures the SSM agent, sets the local admin
-account from `windows_admin_username`/`windows_admin_password`, and stands up a
-WinRM HTTPS listener (self-signed cert).
+First-boot `user_data` on Windows ensures the SSM agent, creates the local admin
+account `windows_admin_username`, and stands up a WinRM HTTPS listener
+(self-signed cert). The **password is not in user-data**: see
+[Windows admin password](#windows-admin-password).
 
 Every instance carries the discovery tags **`OS`** (`linux`/`windows`), **`Role`** (the
 lowercase value you assigned), and **`Environment`** (from the standard tag set).
@@ -677,7 +720,7 @@ is rejected at plan time.
 **Use `"adc"`, not a second `"dc"`, for an additional writable domain controller.**
 `windows-adds.yml` runs `microsoft.ad.domain`, which CREATES a forest, against every
 host in `role_dc` — two hosts tagged `Role=dc` therefore build two separate
-`alcor.co.in` forests instead of one DC joining the other. `role_adc` is promoted into
+`safemarch.local` forests instead of one DC joining the other. `role_adc` is promoted into
 the existing forest by `windows-adc.yml` (`microsoft.ad.domain_controller`, writable);
 `role_rodc` is the read-only equivalent. Allowed Windows roles are
 `dc`, `adc`, `rodc`, `fileshare`, `web`, `client`.
@@ -743,7 +786,7 @@ Ansible credentials:
   "winrm_username": "...",
   "winrm_password": "...",
   "dsrm_password": "...",
-  "domain_join_username": "ALCOR\\joinadmin",
+  "domain_join_username": "SAFEMARCH\\joinadmin",
   "domain_join_password": "...",
   "mysql_root_password": "..."
 }
@@ -1100,12 +1143,12 @@ A condensed view of each module's variables (root passes these via the wiring in
 | Ansible automation (clone + timers) | `control_repo_url`, `control_repo_branch`, `reconverge_minutes` |
 | Give Ansible artifact access | `artifact_bucket` (scoped S3 read on instances) |
 
-### Running a demo application from `custom`
+### Running the Service Desk from `custom`
 
 The shape `examples/custom/terraform.tfvars.example` ships with is a **smoke
-test**: it proves the estate builds and the inventory populates, and it runs
-neither demo app. That failure is silent, which is the trap. Both applications
-resolve their peers as a role group intersected with a distro group —
+test**: it proves the estate builds and the inventory populates, and it does
+not run the Service Desk. That failure is silent, which is the trap. The app
+resolves its peers as a role group intersected with a distro group —
 
 ```
 groups['role_db'] | intersect(groups['distro_ubuntu']) | first
@@ -1115,15 +1158,15 @@ groups['role_db'] | intersect(groups['distro_ubuntu']) | first
 "Could not match supplied host pattern", converge stays green, and nothing is
 deployed. If you expected an app and got silence, this is why.
 
-**Section 6b of that tfvars example** carries two ready-made, commented-out role
-lists. Uncomment one and comment out the active lines in section 6:
+**Section 6b of that tfvars example** carries a ready-made, commented-out host map.
+Uncomment it and comment out the active maps in section 6:
 
 | Recipe | Hosts | Result |
 |---|---|---|
 | A — Service Desk | four `ubuntu` hosts: `web`, `middleware`, `db`, `client`; no Windows hosts | The three-tier app from `examples/web-app`. Also set `servicedesk_db_password` (in `secrets.auto.tfvars`) or `sdapp` silently falls back to the MySQL root password |
-| B — ZMS microservices | `ubuntu` web; `amazon` web + db; `sles` 15 web + db; `rhel` 9 web + db | The four-distro lab: every service crosses a distro boundary to reach its database. Cannot run on fewer distros — leave one out and the services crossing it skip |
 
-Neither recipe has Windows hosts, but `windows_admin_password` is still required: it
+The ZMS microservices recipe was removed with that app (dropped, as in the Azure
+lab). The recipe has no Windows hosts, but `windows_admin_password` is still required: it
 has no default, and Terraform validates variables whether or not anything
 consumes them.
 

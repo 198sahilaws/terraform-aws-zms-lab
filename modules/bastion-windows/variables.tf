@@ -61,10 +61,14 @@ variable "admin_username" {
   sensitive   = true
 }
 
-variable "admin_password" {
-  description = "Password for the local Windows administrator account (sensitive; supply via tfvars/env)."
+variable "admin_secret_id" {
+  description = "ARN of the secret holding only the Windows admin password (modules/windows-credential). The first-boot script reads it with the instance role; the password itself is never in user-data."
   type        = string
-  sensitive   = true
+}
+
+variable "aws_region" {
+  description = "Region of admin_secret_id."
+  type        = string
 }
 
 variable "bastion_allowed_cidrs" {

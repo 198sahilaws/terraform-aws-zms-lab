@@ -21,7 +21,7 @@ variable "vpc_id" {
 }
 
 variable "zone_name" {
-  description = "Private DNS zone name (e.g. internal.example.local)."
+  description = "Private DNS zone name (e.g. internal.example.local). Empty creates no zone and no records."
   type        = string
   default     = "internal.example.local"
 }

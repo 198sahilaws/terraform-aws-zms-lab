@@ -21,6 +21,21 @@ resource "random_string" "suffix" {
       condition     = length(setintersection(concat(keys(var.linux_hosts), keys(var.windows_hosts)), ["bastion", "winbastion", "ansible-control", "repo"])) == 0
       error_message = "Host keys bastion, winbastion, ansible-control and repo are reserved for the estate's own DNS records."
     }
+    # Low item #28. Without this, an empty or weak windows_admin_password only
+    # surfaced inside the Windows first-boot script, after the instances were
+    # built: New-LocalUser refused it, no account existed, and Ansible's WinRM
+    # login failed with a misleading NTLM error. The rule is Windows' default
+    # complexity policy (which AD also applies when the forest root promotes
+    # the account): at least 8 characters, 3 of the 4 character classes, and
+    # not containing the user name.
+    precondition {
+      condition = (length(var.windows_hosts) == 0 && !var.enable_windows_bastion) || (
+        length(var.windows_admin_password) >= 8 &&
+        length([for re in ["[a-z]", "[A-Z]", "[0-9]", "[^a-zA-Z0-9]"] : re if can(regex(re, var.windows_admin_password))]) >= 3 &&
+        !strcontains(lower(var.windows_admin_password), lower(var.windows_admin_username))
+      )
+      error_message = "windows_admin_password must be at least 8 characters, use 3 of lowercase / uppercase / digit / symbol, and not contain windows_admin_username (Windows' default password policy). It is required whenever the estate has Windows hosts or the Windows bastion; set it in secrets.auto.tfvars."
+    }
   }
 }
 
@@ -109,6 +124,25 @@ module "deployment" {
   name_prefix     = var.base_name
   suffix          = local.stack_suffix
   tags            = var.tags
+  artifact_bucket = var.artifact_bucket
+}
+
+#############################
+# Windows admin password, kept out of user-data (decision D5)
+#############################
+
+# A secret holding ONLY the Windows admin password, and an instance role for
+# the Windows hosts that may read it. Their first-boot scripts fetch it; the
+# password is no longer in any user-data. Created only when the estate has a
+# Windows workload or the Windows bastion.
+module "windows_credential" {
+  source = "../windows-credential"
+  count  = length(var.windows_hosts) > 0 || var.enable_windows_bastion ? 1 : 0
+
+  name_prefix     = var.base_name
+  suffix          = local.stack_suffix
+  tags            = var.tags
+  admin_password  = var.windows_admin_password
   artifact_bucket = var.artifact_bucket
 }
 
@@ -208,8 +242,9 @@ module "bastion_windows" {
   ami_ssm_parameter     = var.windows_ami_ssm_parameter
   bastion_allowed_cidrs = var.bastion_allowed_cidrs
   admin_username        = var.windows_admin_username
-  admin_password        = var.windows_admin_password
-  iam_instance_profile  = module.deployment.instance_profile_name
+  admin_secret_id       = module.windows_credential[0].secret_arn
+  aws_region            = var.aws_region
+  iam_instance_profile  = module.windows_credential[0].instance_profile_name
   kms_key_id            = local.ebs_kms_key_id
 
   # Flow tests: WinRM from the control node, so flow-bastion.yml can run
@@ -526,13 +561,14 @@ module "compute_windows" {
   tags                      = var.tags
   vpc_id                    = module.network.vpc_id
   vpc_cidr                  = module.network.vpc_cidr
-  iam_instance_profile      = module.deployment.instance_profile_name
+  iam_instance_profile      = module.windows_credential[0].instance_profile_name
   kms_key_id                = local.ebs_kms_key_id
   instance_type             = var.windows_instance_type
   hosts                     = local.windows_resolved
   windows_ami_ssm_parameter = var.windows_ami_ssm_parameter
   windows_admin_username    = var.windows_admin_username
-  windows_admin_password    = var.windows_admin_password
+  admin_secret_id           = module.windows_credential[0].secret_arn
+  aws_region                = var.aws_region
 
   ad_domain_name  = var.publish_ad_domain ? var.ad_domain_name : ""
   ad_netbios_name = var.publish_ad_domain ? var.ad_netbios_name : ""
@@ -706,6 +742,7 @@ resource "local_file" "connection_details" {
     windows_hosts      = local.conn_windows_hosts
     linux_bastion_ip   = var.enable_linux_bastion ? local.linux_bastion_public_ip : ""
     windows_bastion_ip = var.enable_windows_bastion ? module.bastion_windows[0].public_ip : ""
+    admin_secret_name  = length(module.windows_credential) > 0 ? module.windows_credential[0].secret_name : ""
   })
 }
 
@@ -713,10 +750,25 @@ resource "local_file" "connection_details" {
 # Plan-time guardrails (warnings: a check block never blocks an apply).
 # ---------------------------------------------------------------------------
 
+# A Route 53 private zone named like the AD forest shadows the domain
+# controllers: the VPC resolver answers for that name from Route 53, so domain
+# members and DC promotions that ask it (the DCs forward to it) find no SRV
+# records. Same check as the Azure lab's estate module.
+check "dns_zone_vs_ad_forest" {
+  assert {
+    condition = !(
+      var.private_dns_zone_name != "" &&
+      lower(var.private_dns_zone_name) == lower(var.ad_domain_name) &&
+      length([for h in values(var.windows_hosts) : h if h.role == "dc"]) > 0
+    )
+    error_message = "private_dns_zone_name equals the AD forest name (${var.ad_domain_name}) and this estate has a dc. Use a different zone name, or \"\" for none, so the domain controllers stay authoritative."
+  }
+}
+
 # Promoting the forest root turns the local Windows admin account into a domain
 # account that keeps windows_admin_password, and windows-adds.yml makes it a
-# Domain Admin. If domain_join_username names that same account (ALCOR\zmsadmin,
-# zmsadmin@alcor.co.in or plain zmsadmin) with a DIFFERENT password, every domain
+# Domain Admin. If domain_join_username names that same account (SAFEMARCH\zmsadmin,
+# zmsadmin@safemarch.local or plain zmsadmin) with a DIFFERENT password, every domain
 # join and ADC/RODC promotion is refused -- after five one-minute retries, and
 # reported as a failed join rather than a wrong password. The Ansible plays run
 # the same test at run time (playbooks/tasks/domain-join-credentials.yml).

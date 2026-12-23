@@ -81,9 +81,9 @@ variable "single_nat_gateway" {
 }
 
 variable "private_dns_zone_name" {
-  description = "Route 53 private hosted zone name. Defaults to the AD forest name the playbooks build, so instance A records and the domain share one namespace. This zone is NOT the AD DNS — domain-joined hosts point at the DC, since AmazonProvidedDNS serves no SRV records."
+  description = "Route 53 private hosted zone. Default \"\" creates none, as in the Azure lab's adds example: the domain controllers are authoritative for the forest's DNS, and a private zone named like the forest would answer for it instead of them. Set a name that differs from ad_domain_name (e.g. adds.internal.local) if you want A records for the hosts."
   type        = string
-  default     = "alcor.co.in"
+  default     = ""
 }
 
 variable "bastion_allowed_cidrs" {
@@ -198,7 +198,7 @@ variable "dsrm_password" {
 }
 
 variable "domain_join_username" {
-  description = "Domain-join account, e.g. ALCOR\\zmsadmin. Used by windows-domain-join.yml and the DC promotions."
+  description = "Domain-join account, e.g. SAFEMARCH\\zmsadmin. Used by windows-domain-join.yml and the DC promotions."
   type        = string
   sensitive   = true
   default     = ""
@@ -212,9 +212,9 @@ variable "domain_join_password" {
 }
 
 variable "ad_domain_name" {
-  description = "DNS name of the AD forest the domain controllers build, e.g. corp.example.com. Published as the ADDomain tag on every Windows host. Default alcor.co.in (the forest this lab has always built; the Azure lab's adds example defaults to safemarch.local). Changing it after the forest exists does NOT rename the domain (Ansible only builds a forest once); rebuild the Windows instances instead."
+  description = "DNS name of the AD forest the domain controllers build, e.g. corp.example.com. Published as the ADDomain tag on every Windows host. Default safemarch.local, as in the Azure lab (this lab built alcor.co.in before: set ad_domain_name = \"alcor.co.in\" to keep an existing forest). Changing it after the forest exists does NOT rename the domain (Ansible only builds a forest once); rebuild the Windows instances instead."
   type        = string
-  default     = "alcor.co.in"
+  default     = "safemarch.local"
 
   validation {
     condition     = can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$", var.ad_domain_name)) && length(var.ad_domain_name) <= 64
@@ -223,7 +223,7 @@ variable "ad_domain_name" {
 }
 
 variable "ad_netbios_name" {
-  description = "NetBIOS name of the domain, published as the ADNetBIOS tag. Empty (default) uses the first label of ad_domain_name in upper case, cut to 15 characters (alcor.co.in -> ALCOR)."
+  description = "NetBIOS name of the domain, published as the ADNetBIOS tag. Empty (default) uses the first label of ad_domain_name in upper case, cut to 15 characters (safemarch.local -> SAFEMARCH)."
   type        = string
   default     = ""
 

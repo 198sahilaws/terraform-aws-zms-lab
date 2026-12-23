@@ -37,8 +37,10 @@ availability_zones = []              # [] = first two AZs in the region
 enable_nat_gateway = true
 single_nat_gateway = true
 
-# Matches the AD forest the playbooks build. Change both together or not at all.
-private_dns_zone_name = "alcor.co.in"
+# "" = no Route 53 private zone (as in the Azure lab): the domain controllers are
+# the forest's DNS. If you want A records for the hosts, use a name that differs
+# from ad_domain_name, e.g. "adds.internal.local".
+private_dns_zone_name = ""
 
 # --- REQUIRED: who may RDP to the Windows bastion ----------------------------
 bastion_allowed_cidrs = ["YOUR.ADMIN.IP/32"]
@@ -67,6 +69,6 @@ windows_admin_username = "zmsadmin"
 
 # The AD forest. Published as the ADDomain / ADNetBIOS tags on every Windows
 # host; the Ansible AD plays read the tags. ad_netbios_name defaults to the first
-# label upper-cased (alcor.co.in -> ALCOR). Do not change after the forest exists.
-# ad_domain_name  = "alcor.co.in"
+# label upper-cased (safemarch.local -> SAFEMARCH). Do not change after the forest exists.
+# ad_domain_name  = "safemarch.local"
 # ad_netbios_name = ""

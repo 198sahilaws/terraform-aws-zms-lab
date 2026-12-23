@@ -3,10 +3,26 @@ Start-Transcript -Path "C:\Windows\Temp\winrm-bootstrap.log" -Append
 $ErrorActionPreference = "Continue"
 
 # --- 1. Local admin account used by Ansible over WinRM (FIRST: most critical) --
-# Single-quoted PowerShell literals so passwords containing $ ` or " are safe;
-# a single quote in the value is doubled, which is how such a literal escapes it.
+# Single-quoted PowerShell literal; a single quote in the value is doubled,
+# which is how such a literal escapes it.
 $User = '${replace(admin_username, "'", "''")}'
-$Pass = ConvertTo-SecureString '${replace(admin_password, "'", "''")}' -AsPlainText -Force
+# The password is NOT in this script (decision D5). It is read at first boot
+# from a Secrets Manager secret that holds only this password, with the
+# instance's own role (modules/windows-credential), much as Azure sets the
+# account from the VM's admin_password instead of from custom data. AWS Tools
+# for PowerShell ship on the Amazon Windows AMIs. The role's credentials can
+# take a little while to appear at first boot, hence the retries; the value is
+# never written to the transcript.
+$Pass = $null
+for ($i = 1; $i -le 30 -and -not $Pass; $i++) {
+  try {
+    $Pass = ConvertTo-SecureString ((Get-SECSecretValue -SecretId '${admin_secret_id}' -Region '${aws_region}' -ErrorAction Stop).SecretString) -AsPlainText -Force
+  } catch {
+    Write-Output "Waiting for the admin password secret (attempt $i of 30): $($_.Exception.Message)"
+    Start-Sleep -Seconds 10
+  }
+}
+if (-not $Pass) { Write-Output "ERROR: could not read the admin password from Secrets Manager; the account is not created" }
 try {
   if (Get-LocalUser -Name $User -ErrorAction SilentlyContinue) {
     Write-Output "Account $User exists - resetting password"

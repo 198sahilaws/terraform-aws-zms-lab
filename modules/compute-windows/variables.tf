@@ -43,10 +43,14 @@ variable "windows_admin_username" {
   sensitive   = true
 }
 
-variable "windows_admin_password" {
-  description = "Password for the local Windows administrator account (set on first boot). No default; supply via tfvars or environment."
+variable "admin_secret_id" {
+  description = "ARN of the secret holding only the Windows admin password (modules/windows-credential). The first-boot script reads it with the instance role; the password itself is never in user-data."
   type        = string
-  sensitive   = true
+}
+
+variable "aws_region" {
+  description = "Region of admin_secret_id."
+  type        = string
 }
 
 variable "instance_type" {
@@ -117,7 +121,7 @@ variable "windows_ami_ssm_parameter" {
 }
 
 variable "ad_domain_name" {
-  description = "AD DNS domain to publish on every Windows host as the ADDomain tag, which the Ansible AD plays use as the forest to build or join. Empty (default) sets no tag and the plays fall back to alcor.co.in."
+  description = "AD DNS domain to publish on every Windows host as the ADDomain tag, which the Ansible AD plays use as the forest to build or join. Empty (default) sets no tag and the plays fall back to safemarch.local."
   type        = string
   default     = ""
 

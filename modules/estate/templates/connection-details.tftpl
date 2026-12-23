@@ -60,7 +60,8 @@ Public IP:      ${ h.public_ip != "" ? h.public_ip : "(none - private)" }
 Tags:           ${ join(", ", [for k, v in h.tags : "${k}:${v}"]) }
 
 RDP Details:    Host ${ h.public_ip != "" ? h.public_ip : h.private_ip }  Port 3389   User: ${windows_user}
-                Password: see windows_admin_password (tfvars / TF_VAR_windows_admin_password)
+                Password: see windows_admin_password (tfvars / TF_VAR_windows_admin_password),
+                or Secrets Manager ${admin_secret_name}
 %{ if h.public_ip == "" ~}
                 Private host - reach it one of these ways:
 %{ if windows_bastion_ip != "" ~}

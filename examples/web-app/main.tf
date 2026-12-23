@@ -30,8 +30,7 @@
 #   * The Windows bastion is off; the Ubuntu (SSH) bastion is on.
 #
 # NOTE ON THE DB HOST: playbooks/ubuntu-mysql.yml installs ORACLE MySQL, not
-# MariaDB. The ZMS microservices demo app is MariaDB-only and therefore does NOT
-# deploy against this estate - it needs the multi-distro topology in ../custom.
+# MariaDB.
 
 module "naming" {
   source = "../../modules/naming"

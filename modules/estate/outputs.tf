@@ -317,3 +317,8 @@ output "connection_details_file" {
   description = "Path to the generated connection-details.txt (instance names, IDs, subnets, IPs, SSH/RDP)."
   value       = local_file.connection_details.filename
 }
+
+output "windows_admin_secret_arn" {
+  description = "ARN of the secret holding only the Windows admin password, which the Windows instances read at first boot (null without Windows hosts or the Windows bastion)."
+  value       = one(module.windows_credential[*].secret_arn)
+}

@@ -38,7 +38,7 @@ module "naming" {
 }
 
 # NetBIOS name: given, or the first DNS label upper-cased and cut to 15
-# characters (alcor.co.in -> ALCOR), without a trailing hyphen. Same rule as the
+# characters (safemarch.local -> SAFEMARCH), without a trailing hyphen. Same rule as the
 # Azure lab's examples and as inventory/group_vars/os_windows.yml.
 locals {
   ad_netbios_name = (var.ad_netbios_name != "" ? var.ad_netbios_name

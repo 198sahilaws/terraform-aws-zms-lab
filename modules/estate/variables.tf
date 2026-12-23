@@ -101,19 +101,19 @@ variable "single_nat_gateway" {
 #############################
 
 variable "private_dns_zone_name" {
-  description = "Route 53 private hosted zone name."
+  description = "Route 53 private hosted zone name. Empty creates no zone and no A records (use empty with domain controllers, whose AD DNS must stay authoritative; a zone named like the forest would answer for it instead). Must not equal ad_domain_name when the estate has a dc."
   type        = string
   default     = "internal.example.local"
 }
 
 variable "ad_domain_name" {
-  description = "The AD forest name the Ansible windows-adds play builds. With publish_ad_domain, it is tagged on every Windows host (ADDomain) for Ansible to read. Same variable as the Azure lab's estate module."
+  description = "The AD forest name the Ansible windows-adds play builds. With publish_ad_domain, it is tagged on every Windows host (ADDomain) for Ansible to read. Same variable and default (safemarch.local) as the Azure lab's estate module."
   type        = string
-  default     = "alcor.co.in"
+  default     = "safemarch.local"
 }
 
 variable "publish_ad_domain" {
-  description = "Tag every Windows host with ADDomain = ad_domain_name and ADNetBIOS = ad_netbios_name, so the Ansible AD plays build and join that forest instead of their built-in alcor.co.in. Off by default (no ADDomain / ADNetBIOS tags); examples/adds and examples/custom turn it on."
+  description = "Tag every Windows host with ADDomain = ad_domain_name and ADNetBIOS = ad_netbios_name, so the Ansible AD plays build and join that forest instead of their built-in default (safemarch.local). Off by default (no ADDomain / ADNetBIOS tags); examples/adds and examples/custom turn it on."
   type        = bool
   default     = false
 }
@@ -575,7 +575,7 @@ variable "dsrm_password" {
 }
 
 variable "domain_join_username" {
-  description = "Domain-join account, e.g. ALCOR\\joinadmin (consolidated secret key 'domain_join_username'). Empty (default) makes the Ansible AD plays use the Windows admin account, which the forest root makes a Domain Admin; set it and domain_join_password only to use a different account."
+  description = "Domain-join account, e.g. SAFEMARCH\\joinadmin (consolidated secret key 'domain_join_username'). Empty (default) makes the Ansible AD plays use the Windows admin account, which the forest root makes a Domain Admin; set it and domain_join_password only to use a different account."
   type        = string
   sensitive   = true
   default     = ""

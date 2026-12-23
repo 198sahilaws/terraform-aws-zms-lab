@@ -12,7 +12,7 @@
 #    4. Encryption
 #    5. Access — bastions
 #    6. HOSTS  ← what gets deployed: linux_hosts and windows_hosts
-#    6b. RECIPES — ready-made shapes that run the two demo applications
+#    6b. RECIPE — a ready-made shape that runs the Service Desk
 #    7. Instance sizing
 #    8. AMI selection (advanced / optional)
 #    9. Windows administrator account
@@ -183,26 +183,26 @@ windows_hosts = {
 
 
 ###############################################################################
-# 6b. RECIPES  —  SHAPES THAT ACTUALLY RUN THE DEMO APPLICATIONS
+# 6b. RECIPE  —  A SHAPE THAT ACTUALLY RUNS THE SERVICE DESK
 #
 #  The shape above is a cheap smoke test: it proves the estate builds, the
-#  inventory populates and the baseline roles apply. It runs NEITHER demo app,
-#  because neither one has all the roles it needs. Both applications resolve
-#  their peers as a role group intersected with a distro group — e.g.
+#  inventory populates and the baseline roles apply. It does NOT run the
+#  Service Desk, because it lacks the roles it needs. The app resolves its
+#  peers as a role group intersected with a distro group — e.g.
 #
 #      groups['role_db'] | intersect(groups['distro_ubuntu']) | first
 #
 #  — so a missing role is not an error, it is an empty list, and the play that
 #  needs it skips with "Could not match supplied host pattern". Converge stays
-#  green and nothing is deployed. If you expected an app and got silence, come
-#  back here and compare your hosts against the recipes below.
+#  green and nothing is deployed. If you expected the app and got silence, come
+#  back here and compare your hosts against the recipe below.
 #
-#  Each recipe is a COMPLETE replacement for linux_hosts and windows_hosts in
-#  section 6. Uncomment one block, comment out the active maps above, and
-#  leave every other section as it is. Do not merge the two recipes into one
-#  estate unless you want to pay for both.
+#  The recipe is a COMPLETE replacement for linux_hosts and windows_hosts in
+#  section 6. Uncomment it, comment out the active maps above, and leave every
+#  other section as it is. (The ZMS microservices recipe was removed with that
+#  app, as in the Azure lab.)
 #
-#  BOTH RECIPES HAVE NO WINDOWS HOSTS, BUT windows_admin_password IS STILL
+#  THE RECIPE HAS NO WINDOWS HOSTS, BUT windows_admin_password IS STILL
 #  REQUIRED. It has no default, and Terraform validates variables whether or
 #  not anything consumes them. Supply any policy-compliant string.
 #
@@ -211,7 +211,7 @@ windows_hosts = {
 #  surprised by the plan.
 #-----------------------------------------------------------------------------
 #
-#  RECIPE A — SERVICE DESK, THREE TIERS ON UBUNTU
+#  RECIPE — SERVICE DESK, THREE TIERS ON UBUNTU
 #
 #  Reproduces examples/web-app inside the custom deployment. Four Ubuntu
 #  servers plus the control node and one bastion; nothing else runs.
@@ -237,50 +237,6 @@ windows_hosts = {
 #   middleware = { distro = "ubuntu", role = "middleware" }
 #   db         = { distro = "ubuntu", role = "db" }
 #   client     = { distro = "ubuntu", role = "client" }
-# }
-# windows_hosts = {}
-#
-#-----------------------------------------------------------------------------
-#
-#  RECIPE B — ZMS MICROSERVICES, FOUR DISTROS
-#
-#  The cross-distro lab in vars/zms-app.yml. Seven servers: every service
-#  crosses a distro boundary to reach its database, so the traffic is real TCP
-#  between hosts rather than a loopback that would work even on one box.
-#
-#    service     app host                port   database host
-#    ----------  ----------------------  -----  ----------------------
-#    catalog     role_web  & ubuntu      8001   role_db & amazon
-#    inventory   role_web  & amazon      8002   role_db & sles
-#    orders      role_web  & rhel        8003   role_db & rhel
-#    storefront  role_web  & sles        8080   (none — calls the three)
-#
-#  Read the shape below against that table: Amazon needs both a db (catalog's)
-#  and a web (inventory's app); SLES needs both a db (inventory's) and a web
-#  (the storefront); RHEL needs both, and they are the same service's two
-#  halves; Ubuntu needs only a web. THIS LAB CANNOT RUN ON FEWER DISTROS —
-#  leave out any one of the four and the services that cross it skip silently.
-#
-#  NO UBUNTU DATABASE, ON PURPOSE: playbooks/ubuntu-mysql.yml installs Oracle
-#  MySQL, and this application is MariaDB-only, so distro_ubuntu is absent from
-#  every db_distro_group. An Ubuntu "db" host here would never be used.
-#
-#  COST: seven t3.medium workloads plus the control node and a bastion, and SLES
-#  and RHEL are PAYG marketplace images — meaningfully pricier per hour than
-#  Amazon Linux or Ubuntu. Destroy it when you are done looking at it.
-#
-#  Verify afterwards:
-#    curl -s http://<sles-web-ip>:8080/
-#    ansible-playbook playbooks/zms-app-verify.yml
-#
-# linux_hosts = {
-#   ub-web = { distro = "ubuntu", role = "web" }
-#   al-web = { distro = "amazon", role = "web" }
-#   al-db  = { distro = "amazon", role = "db" }
-#   sl-web = { distro = "sles", os_version = "15", role = "web" }
-#   sl-db  = { distro = "sles", os_version = "15", role = "db" }
-#   rh-web = { distro = "rhel", os_version = "9", role = "web" }
-#   rh-db  = { distro = "rhel", os_version = "9", role = "db" }
 # }
 # windows_hosts = {}
 ###############################################################################
@@ -411,7 +367,7 @@ populate_ansible_secret = true
 # secrets.auto.tfvars -- secrets.auto.tfvars.example in this directory says
 # which playbook uses each and when to set it. Only the non-secret AD naming
 # stays here:
-# ad_domain_name       = "alcor.co.in"             # ADDomain tag -> forest the AD plays build/join
+# ad_domain_name       = "safemarch.local"             # ADDomain tag -> forest the AD plays build/join
 # ad_netbios_name      = ""                        # ADNetBIOS tag; empty = first label upper-cased
 
 
