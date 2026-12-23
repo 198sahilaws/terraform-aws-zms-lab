@@ -135,79 +135,89 @@ output "windows_bastion_private_ip" {
 #############################
 
 output "amazon_linux_instance_ids" {
-  description = "Map of logical name => Amazon Linux instance ID."
+  description = "Map of host key => Amazon Linux instance ID."
   value       = local.amazon_instance_ids
 }
 
 output "amazon_linux_private_ips" {
-  description = "Map of logical name => Amazon Linux private IP."
+  description = "Map of host key => Amazon Linux private IP."
   value       = local.amazon_private_ips
 }
 
 output "ubuntu_instance_ids" {
-  description = "Map of logical name => Ubuntu instance ID."
+  description = "Map of host key => Ubuntu instance ID."
   value       = local.ubuntu_instance_ids
 }
 
 output "ubuntu_private_ips" {
-  description = "Map of logical name => Ubuntu private IP."
+  description = "Map of host key => Ubuntu private IP."
   value       = local.ubuntu_private_ips
 }
 
-# Combined view across both distros, keys prefixed so they cannot collide.
+# Combined view across every distro. Host keys are unique across the estate.
 output "linux_private_ips" {
   description = "Map of host => private IP for every Linux WORKLOAD instance, across all four distros (Amazon Linux, Ubuntu, SLES, RHEL). Excludes the bastion and the Ansible control node — see all_host_private_ips for those."
   value = merge(
-    { for k, v in local.amazon_private_ips : "amazon-${k}" => v },
-    { for k, v in local.ubuntu_private_ips : "ubuntu-${k}" => v },
-    var.enable_sles_compute ? module.compute_sles[0].private_ips : {},
-    var.enable_rhel_compute ? module.compute_rhel[0].private_ips : {},
+    local.amazon_private_ips,
+    local.ubuntu_private_ips,
+    local.enable_sles ? module.compute_sles[0].private_ips : {},
+    local.enable_rhel ? module.compute_rhel[0].private_ips : {},
   )
 }
 
 output "sles_instance_ids" {
-  description = "Map of logical name (sles15-1, sles16-1, ...) => SLES instance ID (empty when enable_sles_compute is false)."
-  value       = var.enable_sles_compute ? module.compute_sles[0].instance_ids : {}
+  description = "Map of host key => SLES instance ID (empty when no linux_hosts entry has distro sles)."
+  value       = local.enable_sles ? module.compute_sles[0].instance_ids : {}
 }
 
 output "sles_private_ips" {
-  description = "Map of logical name => SLES private IP (empty when disabled)."
-  value       = var.enable_sles_compute ? module.compute_sles[0].private_ips : {}
+  description = "Map of host key => SLES private IP (empty when no host uses that distro)."
+  value       = local.enable_sles ? module.compute_sles[0].private_ips : {}
 }
 
 output "sles_ami_ids" {
   description = "Map of pool (sles15/sles16) => AMI actually used. Only deployed releases appear."
-  value       = var.enable_sles_compute ? module.compute_sles[0].ami_ids : {}
+  value       = local.enable_sles ? module.compute_sles[0].ami_ids : {}
 }
 
 output "rhel_instance_ids" {
-  description = "Map of logical name (rhel8-1, rhel9-1, ...) => RHEL instance ID (empty when enable_rhel_compute is false)."
-  value       = var.enable_rhel_compute ? module.compute_rhel[0].instance_ids : {}
+  description = "Map of host key => RHEL instance ID (empty when no linux_hosts entry has distro rhel)."
+  value       = local.enable_rhel ? module.compute_rhel[0].instance_ids : {}
 }
 
 output "rhel_private_ips" {
-  description = "Map of logical name => RHEL private IP (empty when disabled)."
-  value       = var.enable_rhel_compute ? module.compute_rhel[0].private_ips : {}
+  description = "Map of host key => RHEL private IP (empty when no host uses that distro)."
+  value       = local.enable_rhel ? module.compute_rhel[0].private_ips : {}
 }
 
 output "rhel_ami_ids" {
   description = "Map of pool (rhel8/rhel9/rhel10) => AMI actually used. Only deployed versions appear."
-  value       = var.enable_rhel_compute ? module.compute_rhel[0].ami_ids : {}
+  value       = local.enable_rhel ? module.compute_rhel[0].ami_ids : {}
 }
 
 output "windows_instance_ids" {
-  description = "Map of logical name => Windows instance ID."
+  description = "Map of host key => Windows instance ID."
   value       = local.windows_instance_ids
 }
 
 output "windows_private_ips" {
-  description = "Map of logical name => Windows private IP."
+  description = "Map of host key => Windows private IP."
   value       = local.windows_private_ips
 }
 
 output "windows_public_ips" {
-  description = "Map of logical name => Windows public IP (empty: these hosts are private)."
+  description = "Map of host key => Windows public IP (empty: these hosts are private)."
   value       = local.windows_public_ips
+}
+
+output "dc_private_ip" {
+  description = "Fixed private IP of the forest-root DC (dc_ip_host_numbers.dc in its subnet unless the host sets private_ip); null without a dc host. Every domain member uses it for DNS."
+  value       = local.dc_private_ip
+}
+
+output "domain_controller_ips" {
+  description = "Map of host key => fixed private IP for every domain controller (dc, adc, rodc)."
+  value       = { for k, h in var.windows_hosts : k => local.windows_private_ip[k] if contains(local.dc_roles, h.role) }
 }
 
 # Consolidated view of every host's private and public IP.
@@ -217,11 +227,11 @@ output "all_host_private_ips" {
     var.enable_linux_bastion ? { bastion = local.linux_bastion_private_ip } : {},
     var.enable_windows_bastion ? { winbastion = module.bastion_windows[0].private_ip } : {},
     var.enable_ansible_control ? { "ansible-control" = module.ansible_control[0].private_ip } : {},
-    { for k, v in local.amazon_private_ips : "amazon-${k}" => v },
-    { for k, v in local.ubuntu_private_ips : "ubuntu-${k}" => v },
-    var.enable_sles_compute ? module.compute_sles[0].private_ips : {},
-    var.enable_rhel_compute ? module.compute_rhel[0].private_ips : {},
-    { for k, v in local.windows_private_ips : "win-${k}" => v },
+    local.amazon_private_ips,
+    local.ubuntu_private_ips,
+    local.enable_sles ? module.compute_sles[0].private_ips : {},
+    local.enable_rhel ? module.compute_rhel[0].private_ips : {},
+    local.windows_private_ips,
   )
 }
 
@@ -230,9 +240,9 @@ output "all_host_public_ips" {
   value = merge(
     var.enable_linux_bastion ? { bastion = local.linux_bastion_public_ip } : {},
     var.enable_windows_bastion ? { winbastion = module.bastion_windows[0].public_ip } : {},
-    { for k, v in local.amazon_public_ips : "amazon-${k}" => v },
-    { for k, v in local.ubuntu_public_ips : "ubuntu-${k}" => v },
-    { for k, v in local.windows_public_ips : "win-${k}" => v },
+    local.amazon_public_ips,
+    local.ubuntu_public_ips,
+    local.windows_public_ips,
   )
 }
 

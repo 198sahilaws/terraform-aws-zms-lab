@@ -23,12 +23,12 @@ output "bastion_public_dns" {
 }
 
 output "ubuntu_instance_ids" {
-  description = "Map of logical name (1=web, 2=db, 3=client, 4=middleware) => instance ID."
+  description = "Map of host key (web, db, client, middleware) => instance ID."
   value       = module.estate.ubuntu_instance_ids
 }
 
 output "ubuntu_private_ips" {
-  description = "Map of logical name (1=web, 2=db, 3=client, 4=middleware) => private IP."
+  description = "Map of host key (web, db, client, middleware) => private IP."
   value       = module.estate.ubuntu_private_ips
 }
 

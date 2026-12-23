@@ -1,16 +1,5 @@
 locals {
-  sfx      = var.suffix == "" ? "" : "-${var.suffix}"
-  az_count = length(var.subnet_ids)
-
-  # One instance per role entry, round-robining across AZ subnets: server i lands
-  # in subnet_ids[i % az_count]. The lowercase role value becomes the Role tag and
-  # therefore the role_<value> Ansible inventory group.
-  instances = {
-    for idx, role in var.amazon_linux_server_roles : tostring(idx + 1) => {
-      subnet_index = idx % local.az_count
-      role         = role
-    }
-  }
+  sfx = var.suffix == "" ? "" : "-${var.suffix}"
 }
 
 # Amazon Linux publishes its AMI through an AWS SSM public parameter, so the ID
@@ -49,11 +38,12 @@ resource "aws_security_group" "amazonlinux" {
 }
 
 resource "aws_instance" "amazonlinux" {
-  for_each = local.instances
+  for_each = var.hosts
 
   ami                    = data.aws_ssm_parameter.ami.value
-  instance_type          = var.instance_type
-  subnet_id              = var.subnet_ids[each.value.subnet_index]
+  instance_type          = coalesce(each.value.instance_type, var.instance_type)
+  subnet_id              = each.value.subnet_id
+  private_ip             = each.value.private_ip
   key_name               = var.key_name
   vpc_security_group_ids = [aws_security_group.amazonlinux.id]
   iam_instance_profile   = var.iam_instance_profile
@@ -70,7 +60,7 @@ resource "aws_instance" "amazonlinux" {
     volume_type = "gp3"
     encrypted   = true
     kms_key_id  = var.kms_key_id
-    tags        = merge(var.tags, { Name = "${var.name_prefix}-amazonlinux-${each.key}-root${local.sfx}" })
+    tags        = merge(var.tags, each.value.tags, { Name = "${var.name_prefix}-${each.key}-root${local.sfx}" })
   }
 
   # The SSM agent ships preinstalled on Amazon Linux as a plain systemd unit
@@ -84,8 +74,8 @@ resource "aws_instance" "amazonlinux" {
   # OS=linux puts these hosts in os_linux (SSH + become settings).
   # Distro=amazon selects inventory/group_vars/distro_amazon.yml (login user
   # ec2-user, dnf package handling). Role drives which playbooks target the host.
-  tags = merge(var.tags, {
-    Name   = "${var.name_prefix}-amazonlinux-${each.key}${local.sfx}"
+  tags = merge(var.tags, each.value.tags, {
+    Name   = "${var.name_prefix}-${each.key}${local.sfx}"
     OS     = "linux"
     Distro = "amazon"
     Role   = each.value.role

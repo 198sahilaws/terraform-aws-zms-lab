@@ -8,6 +8,20 @@ resource "random_string" "suffix" {
   upper   = false
   numeric = true
   special = false
+
+  # Cross-variable host-key rules (a variable validation can only see its own
+  # variable on Terraform < 1.9). Checked here because this resource depends on
+  # nothing, so the rules fail the plan before anything else is evaluated.
+  lifecycle {
+    precondition {
+      condition     = length(setintersection(keys(var.linux_hosts), keys(var.windows_hosts))) == 0
+      error_message = "linux_hosts and windows_hosts share keys (${join(", ", setintersection(keys(var.linux_hosts), keys(var.windows_hosts)))}). Every host key is also its DNS record and Name, so keys must be unique across both maps."
+    }
+    precondition {
+      condition     = length(setintersection(concat(keys(var.linux_hosts), keys(var.windows_hosts)), ["bastion", "winbastion", "ansible-control", "repo"])) == 0
+      error_message = "Host keys bastion, winbastion, ansible-control and repo are reserved for the estate's own DNS records."
+    }
+  }
 }
 
 locals {
@@ -173,10 +187,14 @@ module "bastion" {
   bastion_allowed_cidrs = var.bastion_allowed_cidrs
   iam_instance_profile  = module.deployment.instance_profile_name
   kms_key_id            = local.ebs_kms_key_id
+
+  # Flow tests: the control node SSHes to the bastion to originate F5/F6.
+  ssh_source_security_group_ids = var.enable_ansible_control ? [module.ansible_control[0].security_group_id] : []
 }
 
 # Optional Windows Server jump host for RDP into the Windows estate. Additive and
-# independent of the Linux bastion; tagged OS=bastion so Ansible never targets it.
+# independent of the Linux bastion; tagged OS=bastion so no configuration play
+# targets it (the flow tests reach it through group os_bastion).
 module "bastion_windows" {
   source = "../bastion-windows"
   count  = var.enable_windows_bastion ? 1 : 0
@@ -193,6 +211,11 @@ module "bastion_windows" {
   admin_password        = var.windows_admin_password
   iam_instance_profile  = module.deployment.instance_profile_name
   kms_key_id            = local.ebs_kms_key_id
+
+  # Flow tests: WinRM from the control node, so flow-bastion.yml can run
+  # F5/F6 from this host (Azure lab: bootstrap_winrm, default true).
+  bootstrap_winrm                 = var.windows_bastion_winrm
+  winrm_source_security_group_ids = var.enable_ansible_control ? [module.ansible_control[0].security_group_id] : []
 }
 
 # Bastion-derived values, resolved once so consumers tolerate a disabled bastion.
@@ -205,6 +228,152 @@ locals {
 }
 
 #############################
+# Host placement (linux_hosts / windows_hosts -> subnet, IP, module)
+#############################
+
+locals {
+  az_n = length(module.network.availability_zones)
+
+  # Subnet tiers by the names the Azure lab uses. Each list has one subnet per
+  # AZ, except management (one subnet, first AZ).
+  tier_subnet_ids = {
+    "public"      = module.network.public_subnet_ids
+    "private-app" = module.network.private_app_subnet_ids
+    "private-k8s" = module.network.private_eks_subnet_ids
+    "management"  = module.network.management_subnet_ids
+  }
+  tier_subnet_cidrs = {
+    "public"      = module.network.public_subnet_cidrs
+    "private-app" = module.network.private_app_subnet_cidrs
+    "private-k8s" = module.network.private_eks_subnet_cidrs
+    "management"  = module.network.management_subnet_cidrs
+  }
+
+  # Placement depends only on the host itself, never on the other hosts: an
+  # explicit zone ("1".."n"), or else a stable hash of the key. So adding or
+  # removing a host can never move another one to a different subnet (the old
+  # list layout round-robined by position, which did exactly that).
+  # Both are KNOWN AT PLAN TIME, so they can key the reservations below. A zone
+  # beyond the estate's AZ count is clamped here only so the expression stays
+  # valid; the precondition on local_file.connection_details fails the plan.
+  linux_place = {
+    for k, h in var.linux_hosts : k => {
+      tier = coalesce(h.subnet, "private-app")
+      az   = h.zone != null ? min(tonumber(h.zone), local.az_n) - 1 : parseint(substr(md5(k), 0, 6), 16) % local.az_n
+    }
+  }
+  windows_place = {
+    for k, h in var.windows_hosts : k => {
+      tier = "private-app"
+      az   = h.zone != null ? min(tonumber(h.zone), local.az_n) - 1 : parseint(substr(md5(k), 0, 6), 16) % local.az_n
+    }
+  }
+  # Index into the tier's subnet list: management has a single subnet.
+  linux_subnet_index   = { for k, p in local.linux_place : k => p.tier == "management" ? 0 : p.az }
+  windows_subnet_index = { for k, p in local.windows_place : k => p.az }
+
+  # Domain controllers always get a fixed IP (Microsoft's guidance, and the
+  # Azure lab's design): the host's own private_ip, or host number
+  # dc_ip_host_numbers[role] (.10 / .11 / .12) in its subnet. A replaced DC
+  # (every new Windows AMI replaces it) comes back on the same address, so the
+  # members' DNS setting stays valid.
+  dc_roles = ["dc", "adc", "rodc"]
+  windows_private_ip = {
+    for k, h in var.windows_hosts : k => (
+      contains(local.dc_roles, h.role) && h.private_ip == null
+      ? cidrhost(local.tier_subnet_cidrs["private-app"][local.windows_subnet_index[k]], var.dc_ip_host_numbers[h.role])
+      : h.private_ip
+    )
+  }
+
+  # One explicit subnet CIDR reservation per /29 that holds a default DC
+  # address (.8-.15 with the default host numbers). AWS never auto-assigns an
+  # address from an explicit reservation, so no other instance can take .10
+  # first and make the DC's launch fail with "address in use". Hosts that set
+  # their own private_ip get no reservation: pick an address inside one, or
+  # accept that AWS may already have handed it out.
+  dc_reservations = {
+    for r in distinct([
+      for k, h in var.windows_hosts : {
+        az    = local.windows_subnet_index[k]
+        block = floor(var.dc_ip_host_numbers[h.role] / 8)
+      } if contains(local.dc_roles, h.role) && h.private_ip == null
+    ]) : "private-app-${r.az}-${r.block}" => r
+  }
+
+  # Every compute module reads its subnet IDs through this map. Referencing
+  # the reservations here makes each instance wait for them, so on a fresh
+  # build no instance can grab a reserved address before the reservation
+  # exists. The value is the same subnet ID either way (and known at plan), so
+  # this adds ordering, not changes. (depends_on on the module calls would
+  # also order them, but it defers the modules' AMI data sources to apply time
+  # and would plan a replacement of every instance on every run.)
+  placed_subnet_ids = {
+    for tier, ids in local.tier_subnet_ids :
+    tier => [for id in ids : length(aws_ec2_subnet_cidr_reservation.dc) >= 0 ? id : id]
+  }
+
+  # Per-distro host maps, in the shape each compute module expects.
+  linux_resolved = {
+    for k, h in var.linux_hosts : k => {
+      distro        = h.distro
+      role          = h.role
+      subnet_id     = local.placed_subnet_ids[local.linux_place[k].tier][local.linux_subnet_index[k]]
+      instance_type = h.size
+      private_ip    = h.private_ip
+      os_version    = h.os_version
+      tags          = h.tags
+    }
+  }
+  amazon_hosts = {
+    for k, h in local.linux_resolved : k => {
+      role = h.role, subnet_id = h.subnet_id, instance_type = h.instance_type, private_ip = h.private_ip, tags = h.tags
+    } if h.distro == "amazon"
+  }
+  ubuntu_hosts = {
+    for k, h in local.linux_resolved : k => {
+      role = h.role, subnet_id = h.subnet_id, instance_type = h.instance_type, private_ip = h.private_ip, tags = h.tags
+    } if h.distro == "ubuntu"
+  }
+  rhel_hosts = {
+    for k, h in local.linux_resolved : k => {
+      role = h.role, subnet_id = h.subnet_id, os_version = h.os_version, instance_type = h.instance_type, private_ip = h.private_ip, tags = h.tags
+    } if h.distro == "rhel"
+  }
+  sles_hosts = {
+    for k, h in local.linux_resolved : k => {
+      role = h.role, subnet_id = h.subnet_id, os_version = h.os_version, instance_type = h.instance_type, private_ip = h.private_ip, tags = h.tags
+    } if h.distro == "sles"
+  }
+  windows_resolved = {
+    for k, h in var.windows_hosts : k => {
+      role          = h.role
+      subnet_id     = local.placed_subnet_ids["private-app"][local.windows_subnet_index[k]]
+      instance_type = h.size
+      private_ip    = local.windows_private_ip[k]
+      tags          = h.tags
+    }
+  }
+
+  # A compute module exists only when some host uses it (Azure has no
+  # enable_* switches either; an empty map is "off").
+  enable_amazon  = length(local.amazon_hosts) > 0
+  enable_ubuntu  = length(local.ubuntu_hosts) > 0
+  enable_rhel    = length(local.rhel_hosts) > 0
+  enable_sles    = length(local.sles_hosts) > 0
+  enable_windows = length(local.windows_resolved) > 0
+}
+
+resource "aws_ec2_subnet_cidr_reservation" "dc" {
+  for_each = local.dc_reservations
+
+  subnet_id        = local.tier_subnet_ids["private-app"][each.value.az]
+  cidr_block       = cidrsubnet(local.tier_subnet_cidrs["private-app"][each.value.az], 29 - tonumber(split("/", local.tier_subnet_cidrs["private-app"][each.value.az])[1]), each.value.block)
+  reservation_type = "explicit"
+  description      = "${var.base_name}-${local.stack_suffix}: fixed domain-controller addresses (dc_ip_host_numbers)"
+}
+
+#############################
 # Linux compute (private)
 #############################
 
@@ -212,68 +381,65 @@ locals {
 # compute-linux module) so each owns its own security group, AMI parameter and
 # first-boot handling — the SSM agent is a plain systemd unit on Amazon Linux but
 # a snap on Ubuntu, which the shared module had to paper over. This also matches
-# compute-sles / compute-rhel, so every distro follows one shape.
+# compute-sles / compute-rhel, so every distro follows one shape. The Azure lab
+# has one compute-linux module; the INPUT (linux_hosts with a distro field) is
+# the same in both labs, and this estate routes each host by distro.
 module "compute_amazonlinux" {
   source = "../compute-amazonlinux"
-  count  = var.enable_amazon_linux_compute ? 1 : 0
+  count  = local.enable_amazon ? 1 : 0
 
-  name_prefix               = var.base_name
-  suffix                    = local.stack_suffix
-  tags                      = var.tags
-  vpc_id                    = module.network.vpc_id
-  vpc_cidr                  = module.network.vpc_cidr
-  subnet_ids                = module.network.private_app_subnet_ids
-  key_name                  = module.keypair.key_name
-  iam_instance_profile      = module.deployment.instance_profile_name
-  kms_key_id                = local.ebs_kms_key_id
-  instance_type             = var.amazon_linux_instance_type
-  amazon_linux_server_roles = var.amazon_linux_server_roles
-  ami_ssm_parameter         = var.amazon_linux_ami_ssm_parameter
+  name_prefix          = var.base_name
+  suffix               = local.stack_suffix
+  tags                 = var.tags
+  vpc_id               = module.network.vpc_id
+  vpc_cidr             = module.network.vpc_cidr
+  key_name             = module.keypair.key_name
+  iam_instance_profile = module.deployment.instance_profile_name
+  kms_key_id           = local.ebs_kms_key_id
+  instance_type        = var.amazon_linux_instance_type
+  hosts                = local.amazon_hosts
+  ami_ssm_parameter    = var.amazon_linux_ami_ssm_parameter
 }
 
 module "compute_ubuntu" {
   source = "../compute-ubuntu"
-  count  = var.enable_ubuntu_compute ? 1 : 0
+  count  = local.enable_ubuntu ? 1 : 0
 
   name_prefix          = var.base_name
   suffix               = local.stack_suffix
   tags                 = var.tags
   vpc_id               = module.network.vpc_id
   vpc_cidr             = module.network.vpc_cidr
-  subnet_ids           = module.network.private_app_subnet_ids
   key_name             = module.keypair.key_name
   iam_instance_profile = module.deployment.instance_profile_name
   kms_key_id           = local.ebs_kms_key_id
   instance_type        = var.ubuntu_instance_type
-  ubuntu_server_roles  = var.ubuntu_server_roles
+  hosts                = local.ubuntu_hosts
   ami_ssm_parameter    = var.ubuntu_ami_ssm_parameter
 }
 
 #############################
-# SLES compute (private; optional)
+# SLES compute (private)
 #############################
 
 # Its own module, like every other distro: SLES resolves its AMI
-# by owner/name lookup instead of an SSM public parameter, and keeping it isolated
-# lets it be enabled/disabled without touching the other Linux hosts. It still
+# by owner/name lookup instead of an SSM public parameter. It still
 # tags OS=linux, so its instances join os_linux and inherit the shared SSH/become
 # connection settings; Distro=sles selects the zypper-specific group_vars.
 module "compute_sles" {
   source = "../compute-sles"
-  count  = var.enable_sles_compute ? 1 : 0
+  count  = local.enable_sles ? 1 : 0
 
   name_prefix          = var.base_name
   suffix               = local.stack_suffix
   tags                 = var.tags
   vpc_id               = module.network.vpc_id
   vpc_cidr             = module.network.vpc_cidr
-  subnet_ids           = module.network.private_app_subnet_ids
   key_name             = module.keypair.key_name
   iam_instance_profile = module.deployment.instance_profile_name
   kms_key_id           = local.ebs_kms_key_id
   instance_type        = var.sles_instance_type
-  sles15_server_roles  = var.sles15_server_roles
-  sles16_server_roles  = var.sles16_server_roles
+  hosts                = local.sles_hosts
   sles_ami_owners      = var.sles_ami_owners
   sles15_ami_id        = var.sles15_ami_id
   sles16_ami_id        = var.sles16_ami_id
@@ -283,33 +449,28 @@ module "compute_sles" {
 }
 
 #############################
-# RHEL compute (private; optional — 8 / 9 / 10 side by side)
+# RHEL compute (private; 8 / 9 / 10 side by side)
 #############################
 
 # Separate module for the same reasons as compute-sles: RHEL resolves its AMIs by
-# owner/name lookup rather than an SSM public parameter, and isolating it lets the
-# whole RHEL estate be enabled or disabled without touching the other Linux hosts.
+# owner/name lookup rather than an SSM public parameter.
 # Instances tag OS=linux so they join os_linux and inherit the shared SSH/become
 # settings; Distro=rhel selects one group_vars file for all majors.
 module "compute_rhel" {
   source = "../compute-rhel"
-  count  = var.enable_rhel_compute ? 1 : 0
+  count  = local.enable_rhel ? 1 : 0
 
   name_prefix          = var.base_name
   suffix               = local.stack_suffix
   tags                 = var.tags
   vpc_id               = module.network.vpc_id
   vpc_cidr             = module.network.vpc_cidr
-  subnet_ids           = module.network.private_app_subnet_ids
   key_name             = module.keypair.key_name
   iam_instance_profile = module.deployment.instance_profile_name
   kms_key_id           = local.ebs_kms_key_id
   aws_region           = var.aws_region
   instance_type        = var.rhel_instance_type
-
-  rhel8_server_roles  = var.rhel8_server_roles
-  rhel9_server_roles  = var.rhel9_server_roles
-  rhel10_server_roles = var.rhel10_server_roles
+  hosts                = local.rhel_hosts
 
   rhel_ami_owners        = var.rhel_ami_owners
   rhel8_ami_id           = var.rhel8_ami_id
@@ -321,34 +482,35 @@ module "compute_rhel" {
 }
 
 locals {
-  # Resolved once so DNS, outputs and the connection-details file all tolerate
-  # the optional modules being disabled.
   # Guarded accessors for the count-gated compute modules. Every consumer (DNS,
   # connection-details, outputs) reads THESE, never module.compute_x.* directly —
   # a count-gated module is a list, so an unguarded reference breaks the moment
-  # the toggle is false.
-  amazon_dns_records      = var.enable_amazon_linux_compute ? module.compute_amazonlinux[0].dns_records : {}
-  amazon_instances_detail = var.enable_amazon_linux_compute ? module.compute_amazonlinux[0].instances_detail : {}
-  amazon_instance_ids     = var.enable_amazon_linux_compute ? module.compute_amazonlinux[0].instance_ids : {}
-  amazon_private_ips      = var.enable_amazon_linux_compute ? module.compute_amazonlinux[0].private_ips : {}
-  amazon_public_ips       = var.enable_amazon_linux_compute ? module.compute_amazonlinux[0].public_ips : {}
+  # no host uses it.
+  amazon_dns_records      = local.enable_amazon ? module.compute_amazonlinux[0].dns_records : {}
+  amazon_instances_detail = local.enable_amazon ? module.compute_amazonlinux[0].instances_detail : {}
+  amazon_instance_ids     = local.enable_amazon ? module.compute_amazonlinux[0].instance_ids : {}
+  amazon_private_ips      = local.enable_amazon ? module.compute_amazonlinux[0].private_ips : {}
+  amazon_public_ips       = local.enable_amazon ? module.compute_amazonlinux[0].public_ips : {}
 
-  ubuntu_dns_records      = var.enable_ubuntu_compute ? module.compute_ubuntu[0].dns_records : {}
-  ubuntu_instances_detail = var.enable_ubuntu_compute ? module.compute_ubuntu[0].instances_detail : {}
-  ubuntu_instance_ids     = var.enable_ubuntu_compute ? module.compute_ubuntu[0].instance_ids : {}
-  ubuntu_private_ips      = var.enable_ubuntu_compute ? module.compute_ubuntu[0].private_ips : {}
-  ubuntu_public_ips       = var.enable_ubuntu_compute ? module.compute_ubuntu[0].public_ips : {}
+  ubuntu_dns_records      = local.enable_ubuntu ? module.compute_ubuntu[0].dns_records : {}
+  ubuntu_instances_detail = local.enable_ubuntu ? module.compute_ubuntu[0].instances_detail : {}
+  ubuntu_instance_ids     = local.enable_ubuntu ? module.compute_ubuntu[0].instance_ids : {}
+  ubuntu_private_ips      = local.enable_ubuntu ? module.compute_ubuntu[0].private_ips : {}
+  ubuntu_public_ips       = local.enable_ubuntu ? module.compute_ubuntu[0].public_ips : {}
 
-  windows_dns_records      = var.enable_windows_compute ? module.compute_windows[0].dns_records : {}
-  windows_instances_detail = var.enable_windows_compute ? module.compute_windows[0].instances_detail : {}
-  windows_instance_ids     = var.enable_windows_compute ? module.compute_windows[0].instance_ids : {}
-  windows_private_ips      = var.enable_windows_compute ? module.compute_windows[0].private_ips : {}
-  windows_public_ips       = var.enable_windows_compute ? module.compute_windows[0].public_ips : {}
+  windows_dns_records      = local.enable_windows ? module.compute_windows[0].dns_records : {}
+  windows_instances_detail = local.enable_windows ? module.compute_windows[0].instances_detail : {}
+  windows_instance_ids     = local.enable_windows ? module.compute_windows[0].instance_ids : {}
+  windows_private_ips      = local.enable_windows ? module.compute_windows[0].private_ips : {}
+  windows_public_ips       = local.enable_windows ? module.compute_windows[0].public_ips : {}
 
-  sles_dns_records      = var.enable_sles_compute ? module.compute_sles[0].dns_records : {}
-  sles_instances_detail = var.enable_sles_compute ? module.compute_sles[0].instances_detail : {}
-  rhel_dns_records      = var.enable_rhel_compute ? module.compute_rhel[0].dns_records : {}
-  rhel_instances_detail = var.enable_rhel_compute ? module.compute_rhel[0].instances_detail : {}
+  sles_dns_records      = local.enable_sles ? module.compute_sles[0].dns_records : {}
+  sles_instances_detail = local.enable_sles ? module.compute_sles[0].instances_detail : {}
+  rhel_dns_records      = local.enable_rhel ? module.compute_rhel[0].dns_records : {}
+  rhel_instances_detail = local.enable_rhel ? module.compute_rhel[0].instances_detail : {}
+
+  # The forest root's fixed address (null without a dc host).
+  dc_private_ip = one([for k, h in var.windows_hosts : local.windows_private_ip[k] if h.role == "dc"])
 }
 
 #############################
@@ -357,18 +519,17 @@ locals {
 
 module "compute_windows" {
   source = "../compute-windows"
-  count  = var.enable_windows_compute ? 1 : 0
+  count  = local.enable_windows ? 1 : 0
 
   name_prefix               = var.base_name
   suffix                    = local.stack_suffix
   tags                      = var.tags
   vpc_id                    = module.network.vpc_id
   vpc_cidr                  = module.network.vpc_cidr
-  subnet_ids                = module.network.private_app_subnet_ids
   iam_instance_profile      = module.deployment.instance_profile_name
   kms_key_id                = local.ebs_kms_key_id
   instance_type             = var.windows_instance_type
-  windows_server_roles      = var.windows_server_roles
+  hosts                     = local.windows_resolved
   windows_ami_ssm_parameter = var.windows_ami_ssm_parameter
   windows_admin_username    = var.windows_admin_username
   windows_admin_password    = var.windows_admin_password
@@ -521,6 +682,22 @@ resource "local_file" "connection_details" {
   # linux_bastion_ip / windows_bastion_ip are passed so the template can print
   # the RDP/SSH route that ACTUALLY exists. With both bastions disabled the
   # template falls back to SSM only, instead of naming a host that isn't there.
+  # Placement guardrails. Here because this resource reads every host, and a
+  # failed precondition still fails the whole plan before anything is built.
+  lifecycle {
+    precondition {
+      condition     = alltrue([for z in concat([for h in values(var.linux_hosts) : h.zone], [for h in values(var.windows_hosts) : h.zone]) : z == null || tonumber(coalesce(z, "1")) <= local.az_n])
+      error_message = "A host sets zone beyond this estate's ${local.az_n} availability zone(s). Use \"1\" to \"${local.az_n}\", or add AZs (availability_zones)."
+    }
+    precondition {
+      condition = alltrue(concat(
+        [for k, h in var.linux_hosts : h.private_ip == null || cidrhost("${coalesce(h.private_ip, "0.0.0.0")}/${split("/", local.tier_subnet_cidrs[local.linux_place[k].tier][local.linux_subnet_index[k]])[1]}", 0) == cidrhost(local.tier_subnet_cidrs[local.linux_place[k].tier][local.linux_subnet_index[k]], 0)],
+        [for k, ip in local.windows_private_ip : ip == null || cidrhost("${coalesce(ip, "0.0.0.0")}/${split("/", local.tier_subnet_cidrs["private-app"][local.windows_subnet_index[k]])[1]}", 0) == cidrhost(local.tier_subnet_cidrs["private-app"][local.windows_subnet_index[k]], 0)],
+      ))
+      error_message = "A host's private_ip is outside the subnet it lands in (its subnet tier in its zone). Pick an address inside that subnet, or set zone so the host lands in the subnet that contains it."
+    }
+  }
+
   content = templatefile("${path.module}/templates/connection-details.tftpl", {
     region             = var.aws_region
     ssh_key_path       = module.keypair.private_key_path

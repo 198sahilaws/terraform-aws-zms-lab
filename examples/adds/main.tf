@@ -4,26 +4,27 @@
 #
 # A fixed Active Directory estate:
 #
-#   windows-1  Role=dc         forest root DC for alcor.co.in  (windows-adds.yml)
-#   windows-2  Role=adc        additional WRITABLE DC          (windows-adc.yml)
-#   windows-3  Role=rodc       read-only DC                    (windows-rodc.yml)
-#   windows-4  Role=client     domain-joined member            (windows-domain-join.yml,
-#                                                               windows-client.yml)
-#   windows-5  Role=fileshare  domain-joined SMB file server   (windows-domain-join.yml,
-#                                                               windows-share.yml)
+#   dc      Role=dc         forest root DC, fixed IP .10   (windows-adds.yml)
+#   adc     Role=adc        additional WRITABLE DC, .11    (windows-adc.yml)
+#   rodc    Role=rodc       read-only DC, .12              (windows-rodc.yml)
+#   client  Role=client     domain-joined member           (windows-domain-join.yml,
+#                                                           windows-client.yml)
+#   share   Role=fileshare  domain-joined SMB file server  (windows-domain-join.yml,
+#                                                           windows-share.yml)
 #   winbastion                 Windows Server, RDP from bastion_allowed_cidrs
 #   ansible-control            Ubuntu, private, management subnet
 #
 # WHAT IS FIXED HERE AND WHY
-#   * windows_server_roles is hardcoded and ORDER MATTERS. "dc" must be first:
-#     windows-adds.yml builds the forest on role_dc, and every later Windows play
-#     — the additional DC, the RODC, the domain join — assumes that domain
-#     already exists. The estate module enforces the first-entry rule.
-#   * The list is APPEND-ONLY. modules/compute-windows keys its for_each on
-#     tostring(idx + 1), so an entry's position IS its instance identity:
-#     inserting or reordering renames every host after the change point and
-#     Terraform destroys and recreates them. "fileshare" is therefore last, not
-#     next to the other member server. Add future roles at the end too.
+#   * windows_hosts is hardcoded, with the same host keys as the Azure lab's
+#     adds example. A key is the host's identity (Terraform address, Name tag,
+#     DNS record), so the map has no order: adding a host never touches another.
+#     Exactly one host has role dc (the estate module enforces it): windows-adds
+#     builds the forest on role_dc, and every later Windows play assumes it.
+#   * The DCs have FIXED private IPs: .10 (dc), .11 (adc) and .12 (rodc) in their
+#     subnets (output domain_controller_ips). Every new Windows AMI replaces
+#     them, and they come back on the same addresses, so the members' DNS
+#     setting stays valid. The AD data does NOT survive a replacement: a
+#     replaced forest root is a new, empty forest.
 #   * The file server exists so playbooks/windows-share.yml has a host. It is a
 #     plain domain member (no Domain_Controller tag), so windows-domain-join.yml
 #     joins it first and windows-share.yml then publishes C:\Shares\data as the
@@ -67,6 +68,11 @@ locals {
   ad_netbios_name = (var.ad_netbios_name != "" ? var.ad_netbios_name
     : replace(upper(substr(split(".", var.ad_domain_name)[0], 0, 15)), "/-+$/", "")
   )
+
+  # The AZ the old list layout gave list position i: (i % AZ count) + 1. The
+  # estate uses the first two AZs unless availability_zones is set.
+  az_count         = length(var.availability_zones) > 0 ? length(var.availability_zones) : 2
+  zone_by_position = [for i in range(5) : tostring(i % local.az_count + 1)]
 }
 
 module "estate" {
@@ -78,25 +84,20 @@ module "estate" {
   # ---------------------------------------------------------------------------
   # FIXED — this deployment's identity. Do not parameterise these.
   # ---------------------------------------------------------------------------
-  enable_windows_compute = true
-  windows_server_roles   = ["dc", "adc", "rodc", "client", "fileshare"]
-
-  enable_amazon_linux_compute = false
-  enable_ubuntu_compute       = false
-  enable_sles_compute         = false
-  enable_rhel_compute         = false
+  # zone reproduces where the old list layout put each host (round-robin by
+  # list position), so moving to named hosts moves no instance between AZs.
+  windows_hosts = {
+    dc     = { role = "dc", zone = local.zone_by_position[0] }
+    adc    = { role = "adc", zone = local.zone_by_position[1] }
+    rodc   = { role = "rodc", zone = local.zone_by_position[2] }
+    client = { role = "client", zone = local.zone_by_position[3] }
+    share  = { role = "fileshare", zone = local.zone_by_position[4] }
+  }
 
   enable_windows_bastion = true
   enable_linux_bastion   = false
   enable_ansible_control = true
 
-  amazon_linux_server_roles = []
-  ubuntu_server_roles       = []
-  sles15_server_roles       = []
-  sles16_server_roles       = []
-  rhel8_server_roles        = []
-  rhel9_server_roles        = []
-  rhel10_server_roles       = []
 
   # ---------------------------------------------------------------------------
   # Operator-supplied
@@ -138,4 +139,38 @@ module "estate" {
   ad_domain_name    = var.ad_domain_name
   ad_netbios_name   = local.ad_netbios_name
   publish_ad_domain = true
+}
+
+# ---------------------------------------------------------------------------
+# Host keys: list position -> name (Batch 3, #23)
+# ---------------------------------------------------------------------------
+# The Windows hosts used to be keyed by list position ("1".."5"). These blocks
+# tell Terraform that the existing instances ARE the named hosts, so the switch
+# renames them in state instead of destroying and recreating them. With no
+# other change pending, `terraform plan` shows five "has moved to" lines, the
+# Name tags updating in place, and nothing destroyed except what the fixed DC
+# IPs replace: dc, adc and rodc move to .10 / .11 / .12, which AWS can only do
+# by replacing them (a new forest; the members must rejoin).
+# Harmless on an estate built after the switch: Terraform ignores a moved
+# block whose old address is not in state. Safe to delete once every estate
+# built from this example has been applied once.
+moved {
+  from = module.estate.module.compute_windows[0].aws_instance.windows["1"]
+  to   = module.estate.module.compute_windows[0].aws_instance.windows["dc"]
+}
+moved {
+  from = module.estate.module.compute_windows[0].aws_instance.windows["2"]
+  to   = module.estate.module.compute_windows[0].aws_instance.windows["adc"]
+}
+moved {
+  from = module.estate.module.compute_windows[0].aws_instance.windows["3"]
+  to   = module.estate.module.compute_windows[0].aws_instance.windows["rodc"]
+}
+moved {
+  from = module.estate.module.compute_windows[0].aws_instance.windows["4"]
+  to   = module.estate.module.compute_windows[0].aws_instance.windows["client"]
+}
+moved {
+  from = module.estate.module.compute_windows[0].aws_instance.windows["5"]
+  to   = module.estate.module.compute_windows[0].aws_instance.windows["share"]
 }

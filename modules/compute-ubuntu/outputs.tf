@@ -1,15 +1,15 @@
 output "instance_ids" {
-  description = "Map of logical name => Ubuntu instance ID."
+  description = "Map of host key => Ubuntu instance ID."
   value       = { for k, i in aws_instance.ubuntu : k => i.id }
 }
 
 output "private_ips" {
-  description = "Map of logical name => private IP."
+  description = "Map of host key => private IP."
   value       = { for k, i in aws_instance.ubuntu : k => i.private_ip }
 }
 
 output "public_ips" {
-  description = "Map of logical name => public IP (empty for these private hosts)."
+  description = "Map of host key => public IP (empty for these private hosts)."
   value       = { for k, i in aws_instance.ubuntu : k => i.public_ip }
 }
 
@@ -23,17 +23,15 @@ output "ami_id" {
   value       = data.aws_ssm_parameter.ami.value
 }
 
-# NOTE: the keys here are the for_each index ("ubuntu-1", "ubuntu-2", ...), which
-# is unique across the OTHER compute modules but NOT across two calls to this one.
-# A caller instantiating this module more than once (the ring-fenced estate does,
-# once per environment) must build its own record map from instances_detail —
-# merging these would silently drop every ring but the last.
+# Keyed by host key. The ring-fenced estate calls this module once per ring
+# with the same keys (web, middleware, db) in every ring, so it must NOT merge
+# these across calls; it builds "<ring>-<key>" records from roles_by_key instead.
 output "dns_records" {
-  description = "Map of hostname => private IP for DNS registration (prefixed 'ubuntu-' so keys cannot collide with the other compute modules). Not safe to merge across multiple instantiations of this module — see the note above."
-  value       = { for k, i in aws_instance.ubuntu : "ubuntu-${k}" => i.private_ip }
+  description = "Map of host key => private IP for DNS registration. modules/estate keeps host keys unique across every compute module. Not safe to merge across multiple instantiations of this module; see the note above."
+  value       = { for k, i in aws_instance.ubuntu : k => i.private_ip }
 }
 
-# The role map, derived from var.ubuntu_server_roles and therefore KNOWN AT PLAN
+# The role map, derived from var.hosts and therefore KNOWN AT PLAN
 # TIME. instances_detail.role looks like the same information but is NOT: it
 # reads the Role tag back off aws_instance, so before the instance exists it is
 # unknown, and any caller that builds map KEYS from it produces a for_each
@@ -42,7 +40,7 @@ output "dns_records" {
 # Use this output for keys, instances_detail for values.
 output "roles_by_key" {
   description = "Map of instance key => Role tag value, taken from the input variable rather than from the created instance, so it is known during plan and safe to build map keys from."
-  value       = { for k, v in local.instances : k => v.role }
+  value       = { for k, h in var.hosts : k => h.role }
 }
 
 output "instances_detail" {

@@ -211,6 +211,12 @@ variable "windows_bastion_instance_type" {
   default     = "t3.medium"
 }
 
+variable "windows_bastion_winrm" {
+  description = "Give the Windows bastion a WinRM HTTPS listener (5986), reachable only from the Ansible control node, so playbooks/flow-bastion.yml can run the F5/F6 flow tests from it. Default true, as in the Azure lab. Changing it stops and starts the bastion (user_data)."
+  type        = bool
+  default     = true
+}
+
 variable "bastion_allowed_cidrs" {
   description = "CIDRs permitted to SSH to the bastion. Set to your admin IP(s); 0.0.0.0/0 is permitted (e.g. roaming users) but exposes SSH to the whole internet."
   type        = list(string)
@@ -223,111 +229,186 @@ variable "bastion_allowed_cidrs" {
 }
 
 #############################
-# Linux compute
+# Hosts (keyed by a stable host key, as in the Azure lab)
+#############################
+
+variable "linux_hosts" {
+  description = <<-EOT
+    Linux workloads, keyed by a stable host key (Azure lab decision 6). The key
+    is the instance's Terraform identity, its Name tag ("<base>-<key>-<suffix>")
+    and its DNS record, so adding, removing or reordering one host never
+    touches another. Keys must not collide with windows_hosts keys or with the
+    reserved names bastion, winbastion, ansible-control and repo.
+
+      distro     : amazon | ubuntu | rhel | sles -> Distro tag; routes the
+                   host to modules/compute-<distro>
+      os_version : rhel 8 | 9 | 10, sles 15 | 16 (required for those, and
+                   becomes the OSVersion tag); omit for amazon and ubuntu,
+                   whose release comes from the *_ami_ssm_parameter
+      role       : db | web | middleware | fileshare | client -> Role tag and
+                   the role_<value> Ansible group
+      size       : optional instance type; null uses <distro>_instance_type
+      zone       : optional "1".."n": the n-th availability zone of this
+                   estate. Unset spreads hosts by a stable hash of the key, so
+                   the AZ never changes when other hosts come and go.
+      private_ip : optional fixed private IP inside the host's subnet
+      subnet     : private-app (default) | private-k8s | management | public
+      tags       : optional extra tags (the contract tags always win)
+  EOT
+  type = map(object({
+    distro     = string
+    os_version = optional(string)
+    role       = string
+    size       = optional(string)
+    zone       = optional(string)
+    private_ip = optional(string)
+    subnet     = optional(string)
+    tags       = optional(map(string), {})
+  }))
+  # The smoke-test shape the old role lists defaulted to: Amazon Linux and
+  # Ubuntu db + web. See terraform.tfvars.example for the demo-app recipes.
+  default = {
+    al-db  = { distro = "amazon", role = "db" }
+    al-web = { distro = "amazon", role = "web" }
+    ub-db  = { distro = "ubuntu", role = "db" }
+    ub-web = { distro = "ubuntu", role = "web" }
+  }
+
+  validation {
+    condition     = alltrue([for k, _ in var.linux_hosts : can(regex("^[a-z][a-z0-9-]{0,22}$", k))])
+    error_message = "linux_hosts keys must be 1-23 characters: lowercase letters, digits, hyphens, starting with a letter."
+  }
+  validation {
+    condition     = alltrue([for h in values(var.linux_hosts) : contains(["amazon", "ubuntu", "rhel", "sles"], h.distro)])
+    error_message = "linux_hosts distro must be amazon, ubuntu, rhel or sles."
+  }
+  validation {
+    condition = alltrue([for h in values(var.linux_hosts) : (
+      h.distro == "rhel" ? contains(["8", "9", "10"], coalesce(h.os_version, "-")) :
+      h.distro == "sles" ? contains(["15", "16"], coalesce(h.os_version, "-")) :
+      h.os_version == null
+    )])
+    error_message = "os_version must be 8, 9 or 10 for rhel and 15 or 16 for sles, and must be omitted for amazon and ubuntu (their release comes from amazon_linux_ami_ssm_parameter / ubuntu_ami_ssm_parameter)."
+  }
+  validation {
+    condition     = alltrue([for h in values(var.linux_hosts) : contains(["db", "web", "middleware", "fileshare", "client"], h.role)])
+    error_message = "Allowed Linux roles are: db, web, middleware, fileshare, client (lowercase, used verbatim as an Ansible group name)."
+  }
+  validation {
+    condition     = alltrue([for h in values(var.linux_hosts) : h.subnet == null || contains(["private-app", "private-k8s", "management", "public"], coalesce(h.subnet, "-"))])
+    error_message = "linux_hosts subnet must be private-app (default), private-k8s, management or public."
+  }
+  validation {
+    condition     = alltrue([for h in values(var.linux_hosts) : h.zone == null || can(regex("^[1-9]$", coalesce(h.zone, "-")))])
+    error_message = "linux_hosts zone must be \"1\" to \"9\" (the n-th availability zone of this estate)."
+  }
+  validation {
+    condition     = alltrue([for h in values(var.linux_hosts) : h.private_ip == null || can(cidrhost("${coalesce(h.private_ip, "-")}/32", 0))])
+    error_message = "linux_hosts private_ip must be an IPv4 address."
+  }
+}
+
+variable "windows_hosts" {
+  description = <<-EOT
+    Windows workloads, keyed by a stable host key (Azure lab decision 6). Keys
+    are at most 8 characters, as in the Azure lab, and distinct from
+    linux_hosts keys. Every Windows host goes in the private-app subnets.
+
+      role       : dc (forest root) | adc (additional writable DC) | rodc |
+                   fileshare | web | client -> Role tag and the role_<value>
+                   Ansible group. Exactly one dc: windows-adds.yml builds a
+                   forest on every role_dc host. dc, adc and rodc also get
+                   Domain_Controller=Enabled.
+      size       : optional instance type; null uses windows_instance_type
+      zone       : optional "1".."n", as for linux_hosts
+      private_ip : optional fixed private IP. dc, adc and rodc are ALWAYS
+                   fixed: without one they get host number
+                   dc_ip_host_numbers[role] in their subnet (.10, .11, .12)
+      tags       : optional extra tags
+  EOT
+  type = map(object({
+    role       = string
+    size       = optional(string)
+    zone       = optional(string)
+    private_ip = optional(string)
+    tags       = optional(map(string), {})
+  }))
+  # The old default: a forest-root DC and one web server.
+  default = {
+    dc      = { role = "dc" }
+    win-web = { role = "web" }
+  }
+
+  validation {
+    condition     = alltrue([for k, _ in var.windows_hosts : can(regex("^[a-z][a-z0-9-]{0,7}$", k))])
+    error_message = "windows_hosts keys must be 1-8 characters: lowercase letters, digits, hyphens, starting with a letter."
+  }
+  validation {
+    condition     = alltrue([for h in values(var.windows_hosts) : contains(["dc", "adc", "rodc", "fileshare", "web", "client"], h.role)])
+    error_message = "Allowed Windows roles are: dc, adc, rodc, fileshare, web, client."
+  }
+  validation {
+    condition     = length(var.windows_hosts) == 0 || length([for h in values(var.windows_hosts) : h if h.role == "dc"]) == 1
+    error_message = "Exactly one Windows host must have role dc. A second dc would build a second forest; use adc for an additional writable DC."
+  }
+  validation {
+    condition     = length([for h in values(var.windows_hosts) : h if h.role == "adc"]) <= 1 && length([for h in values(var.windows_hosts) : h if h.role == "rodc"]) <= 1
+    error_message = "At most one adc and one rodc (each takes a fixed IP from dc_ip_host_numbers)."
+  }
+  validation {
+    condition     = alltrue([for h in values(var.windows_hosts) : h.zone == null || can(regex("^[1-9]$", coalesce(h.zone, "-")))])
+    error_message = "windows_hosts zone must be \"1\" to \"9\" (the n-th availability zone of this estate)."
+  }
+  validation {
+    condition     = alltrue([for h in values(var.windows_hosts) : h.private_ip == null || can(cidrhost("${coalesce(h.private_ip, "-")}/32", 0))])
+    error_message = "windows_hosts private_ip must be an IPv4 address."
+  }
+}
+
+variable "dc_ip_host_numbers" {
+  description = "Host number inside its subnet for each domain-controller role that sets no private_ip (cidrhost). Default .10 / .11 / .12, as in the Azure lab. Each DC's /29 (.8-.15 by default) is reserved in its subnet as an explicit subnet CIDR reservation, so AWS never hands those addresses to another instance."
+  type        = map(number)
+  default = {
+    dc   = 10
+    adc  = 11
+    rodc = 12
+  }
+
+  validation {
+    condition     = alltrue([for r in ["dc", "adc", "rodc"] : contains(keys(var.dc_ip_host_numbers), r)])
+    error_message = "dc_ip_host_numbers must set dc, adc and rodc."
+  }
+  validation {
+    # 8+: the /29 reserved around a DC must not include the four addresses AWS
+    # keeps at the start of every subnet; 247 keeps it clear of the broadcast
+    # address AWS reserves at the end of a /24 (.248-.255 holds .255).
+    condition     = alltrue([for n in values(var.dc_ip_host_numbers) : n >= 8 && n <= 247 && floor(n) == n])
+    error_message = "dc_ip_host_numbers must be whole numbers from 8 to 247."
+  }
+}
+
+#############################
+# Linux instance sizes and AMIs (defaults for linux_hosts)
 #############################
 
 variable "amazon_linux_instance_type" {
-  description = "Instance type for Amazon Linux servers."
+  description = "Default instance type for amazon hosts that set no size."
   type        = string
   default     = "t3.medium"
 }
 
 variable "ubuntu_instance_type" {
-  description = "Instance type for Ubuntu servers."
+  description = "Default instance type for ubuntu hosts that set no size."
   type        = string
   default     = "t3.medium"
 }
 
-variable "amazon_linux_server_roles" {
-  description = "One entry per Amazon Linux server (list length = count, 1-10). Lowercase canonical role becomes the Role tag and the role_<value> Ansible group. Allowed Linux roles: db, web, middleware, fileshare, client. e.g. [\"db\", \"web\"]."
-  type        = list(string)
-  default     = ["db", "web"]
-
-  validation {
-    condition     = length(var.amazon_linux_server_roles) <= 10
-    error_message = "amazon_linux_server_roles must contain at most 10 entries (empty is allowed only when the matching enable_*_compute toggle is false)."
-  }
-  validation {
-    condition     = alltrue([for r in var.amazon_linux_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
-    error_message = "Allowed Linux roles are: db, web, middleware, fileshare, client."
-  }
-}
-
-variable "ubuntu_server_roles" {
-  description = "One entry per Ubuntu server (list length = count, 1-10). Lowercase canonical role -> Role tag / role_<value> group. Allowed Linux roles: db, web, middleware, fileshare, client. e.g. [\"db\", \"web\"]."
-  type        = list(string)
-  default     = ["db", "web"]
-
-  validation {
-    condition     = length(var.ubuntu_server_roles) <= 10
-    error_message = "ubuntu_server_roles must contain at most 10 entries (empty is allowed only when the matching enable_*_compute toggle is false)."
-  }
-  validation {
-    condition     = alltrue([for r in var.ubuntu_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
-    error_message = "Allowed Linux roles are: db, web, middleware, fileshare, client."
-  }
-}
-
 #############################
-# SLES compute (optional; disabled by default)
+# SLES AMI selection (hosts with distro = "sles")
 #############################
-
-variable "enable_amazon_linux_compute" {
-  description = "Deploy the Amazon Linux 2023 pool. false = no Amazon Linux instances at all (amazon_linux_server_roles is then ignored)."
-  type        = bool
-  default     = true
-}
-
-variable "enable_ubuntu_compute" {
-  description = "Deploy the Ubuntu 24.04 pool. false = no Ubuntu instances at all (ubuntu_server_roles is then ignored)."
-  type        = bool
-  default     = true
-}
-
-variable "enable_windows_compute" {
-  description = "Deploy the Windows Server pool. false = no Windows instances at all (windows_server_roles is then ignored, and no AD forest is built)."
-  type        = bool
-  default     = true
-}
-
-variable "enable_sles_compute" {
-  description = "Deploy the SLES 15 SP7 server pool. Default false so existing deployments do not gain SLES hosts on the next apply."
-  type        = bool
-  default     = false
-}
-
-variable "sles15_server_roles" {
-  description = "One entry per SLES 15 SP7 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, middleware, fileshare, client."
-  type        = list(string)
-  default     = ["db", "web"]
-
-  validation {
-    condition     = length(var.sles15_server_roles) == 0 || (length(var.sles15_server_roles) >= 1 && length(var.sles15_server_roles) <= 10)
-    error_message = "sles15_server_roles must contain at most 10 entries (empty = not deployed)."
-  }
-  validation {
-    condition     = alltrue([for r in var.sles15_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
-    error_message = "Allowed SLES roles are: db, web, middleware, fileshare, client."
-  }
-}
-
-variable "sles16_server_roles" {
-  description = "One entry per SLES 16 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, middleware, fileshare, client."
-  type        = list(string)
-  default     = []
-
-  validation {
-    condition     = length(var.sles16_server_roles) == 0 || (length(var.sles16_server_roles) >= 1 && length(var.sles16_server_roles) <= 10)
-    error_message = "sles16_server_roles must contain at most 10 entries (empty = not deployed)."
-  }
-  validation {
-    condition     = alltrue([for r in var.sles16_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
-    error_message = "Allowed SLES roles are: db, web, middleware, fileshare, client."
-  }
-}
 
 variable "sles_instance_type" {
-  description = "Instance type for SLES servers."
+  description = "Default instance type for sles hosts that set no size."
   type        = string
   default     = "t3.medium"
 }
@@ -363,68 +444,15 @@ variable "sles16_ami_name_filter" {
 }
 
 #############################
-# RHEL compute (optional; disabled by default)
+# RHEL AMI selection (hosts with distro = "rhel")
 #############################
-# Supports RHEL 8, 9 and 10 side by side. Each major version has its own role
-# list; an EMPTY list means that version is not deployed, so you can run any
-# combination (9 only, 8+10, all three, ...). All majors share one security group
-# and one Ansible group (distro_rhel) because dnf/httpd/mariadb/samba behave the
-# same across them; the OSVersion tag still allows per-release targeting via the
-# osver_<major> inventory group.
-
-variable "enable_rhel_compute" {
-  description = "Deploy the RHEL server pools. Default false so existing deployments do not gain RHEL hosts on the next apply."
-  type        = bool
-  default     = false
-}
-
-variable "rhel8_server_roles" {
-  description = "One entry per RHEL 8 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, middleware, fileshare, client."
-  type        = list(string)
-  default     = []
-
-  validation {
-    condition     = length(var.rhel8_server_roles) == 0 || (length(var.rhel8_server_roles) >= 1 && length(var.rhel8_server_roles) <= 10)
-    error_message = "rhel8_server_roles must contain at most 10 entries (empty = not deployed)."
-  }
-  validation {
-    condition     = alltrue([for r in var.rhel8_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
-    error_message = "Allowed RHEL roles are: db, web, middleware, fileshare, client."
-  }
-}
-
-variable "rhel9_server_roles" {
-  description = "One entry per RHEL 9 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, middleware, fileshare, client."
-  type        = list(string)
-  default     = ["db", "web"]
-
-  validation {
-    condition     = length(var.rhel9_server_roles) == 0 || (length(var.rhel9_server_roles) >= 1 && length(var.rhel9_server_roles) <= 10)
-    error_message = "rhel9_server_roles must contain at most 10 entries (empty = not deployed)."
-  }
-  validation {
-    condition     = alltrue([for r in var.rhel9_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
-    error_message = "Allowed RHEL roles are: db, web, middleware, fileshare, client."
-  }
-}
-
-variable "rhel10_server_roles" {
-  description = "One entry per RHEL 10 server. Empty = not deployed; otherwise 1-10 entries. Allowed: db, web, middleware, fileshare, client."
-  type        = list(string)
-  default     = []
-
-  validation {
-    condition     = length(var.rhel10_server_roles) == 0 || (length(var.rhel10_server_roles) >= 1 && length(var.rhel10_server_roles) <= 10)
-    error_message = "rhel10_server_roles must contain at most 10 entries (empty = not deployed)."
-  }
-  validation {
-    condition     = alltrue([for r in var.rhel10_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
-    error_message = "Allowed RHEL roles are: db, web, middleware, fileshare, client."
-  }
-}
+# RHEL 8, 9 and 10 run side by side: each host picks its major with
+# os_version, and only the majors some host uses are looked up. All majors
+# share one security group and one Ansible group (distro_rhel); the OSVersion
+# tag still allows per-release targeting via the osver_<major> inventory group.
 
 variable "rhel_instance_type" {
-  description = "Instance type for RHEL servers (all major versions)."
+  description = "Default instance type for rhel hosts that set no size (all major versions)."
   type        = string
   default     = "t3.medium"
 }
@@ -488,36 +516,9 @@ variable "ubuntu_ami_ssm_parameter" {
 #############################
 
 variable "windows_instance_type" {
-  description = "Instance type for all Windows servers."
+  description = "Default instance type for Windows hosts that set no size."
   type        = string
   default     = "t3.medium"
-}
-
-variable "windows_server_roles" {
-  description = "One entry per Windows server (list length = count, 1-10). Lowercase canonical role -> Role tag / role_<value> group; a \"dc\", \"adc\" or \"rodc\" role also gets Domain_Controller=Enabled. Allowed Windows roles: dc (forest root), adc (additional writable DC), rodc (read-only DC), fileshare, web, client. The FIRST entry must be \"dc\". e.g. [\"dc\", \"web\"]."
-  type        = list(string)
-  default     = ["dc", "web"]
-
-  validation {
-    condition     = length(var.windows_server_roles) <= 10
-    error_message = "windows_server_roles must contain at most 10 entries (empty is allowed only when the matching enable_*_compute toggle is false)."
-  }
-  validation {
-    condition     = alltrue([for r in var.windows_server_roles : contains(["dc", "adc", "rodc", "fileshare", "web", "client"], r)])
-    error_message = "Allowed Windows roles are: dc, adc, rodc, fileshare, web, client."
-  }
-  validation {
-    # The FIRST entry must be the forest-root DC. windows-adds.yml builds the
-    # forest on role_dc and every other Windows play depends on that domain
-    # already existing, so the DC has to be instance 1 — not merely present
-    # somewhere in the list.
-    #
-    # try() is required, not decorative: HCL's || does NOT short-circuit around
-    # errors, so [0] is still indexed on an empty list and raises "Invalid
-    # index" before the || is ever applied. The length() guard alone is a no-op.
-    condition     = length(var.windows_server_roles) == 0 || try(var.windows_server_roles[0], null) == "dc"
-    error_message = "The FIRST entry of windows_server_roles must be \"dc\" - the forest root domain controller is always the first Windows server. Example: [\"dc\", \"rodc\", \"web\"]."
-  }
 }
 
 variable "windows_ami_ssm_parameter" {

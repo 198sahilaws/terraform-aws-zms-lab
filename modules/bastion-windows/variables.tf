@@ -82,3 +82,15 @@ variable "associate_eip" {
   type        = bool
   default     = true
 }
+
+variable "bootstrap_winrm" {
+  description = "Stand up a WinRM HTTPS listener (5986, NTLM) at first boot so playbooks/flow-bastion.yml can run the F5/F6 flow tests from this host. Default true, as in the Azure lab. The listener is reachable only from winrm_source_security_group_ids."
+  type        = bool
+  default     = true
+}
+
+variable "winrm_source_security_group_ids" {
+  description = "Security groups allowed to reach WinRM 5986 on the bastion (the Ansible control node's). Empty: no WinRM ingress rule."
+  type        = list(string)
+  default     = []
+}

@@ -128,3 +128,62 @@ module "estate" {
   servicedesk_db_password = var.servicedesk_db_password
   samba_password          = var.samba_password
 }
+
+# ---------------------------------------------------------------------------
+# Host keys: list position -> tier name (Batch 3, #23)
+# ---------------------------------------------------------------------------
+# Each ring's hosts used to be keyed by position in the tiers list ("1".."4"); they
+# are now keyed by tier name, as in the Azure lab. These blocks cover the
+# default rings (prod, uat, dev) and this example's tiers (web, middleware, db,
+# client). Names, subnets and tags are unchanged, so the plan shows only
+# "has moved to" lines. A block whose ring or tier you do not have is ignored.
+# With other ring names, write your own blocks in
+# the same form (from "<position>" to "<tier>"), or run terraform state mv.
+moved {
+  from = module.estate.module.compute_ubuntu["prod"].aws_instance.ubuntu["1"]
+  to   = module.estate.module.compute_ubuntu["prod"].aws_instance.ubuntu["web"]
+}
+moved {
+  from = module.estate.module.compute_ubuntu["prod"].aws_instance.ubuntu["2"]
+  to   = module.estate.module.compute_ubuntu["prod"].aws_instance.ubuntu["middleware"]
+}
+moved {
+  from = module.estate.module.compute_ubuntu["prod"].aws_instance.ubuntu["3"]
+  to   = module.estate.module.compute_ubuntu["prod"].aws_instance.ubuntu["db"]
+}
+moved {
+  from = module.estate.module.compute_ubuntu["prod"].aws_instance.ubuntu["4"]
+  to   = module.estate.module.compute_ubuntu["prod"].aws_instance.ubuntu["client"]
+}
+moved {
+  from = module.estate.module.compute_ubuntu["uat"].aws_instance.ubuntu["1"]
+  to   = module.estate.module.compute_ubuntu["uat"].aws_instance.ubuntu["web"]
+}
+moved {
+  from = module.estate.module.compute_ubuntu["uat"].aws_instance.ubuntu["2"]
+  to   = module.estate.module.compute_ubuntu["uat"].aws_instance.ubuntu["middleware"]
+}
+moved {
+  from = module.estate.module.compute_ubuntu["uat"].aws_instance.ubuntu["3"]
+  to   = module.estate.module.compute_ubuntu["uat"].aws_instance.ubuntu["db"]
+}
+moved {
+  from = module.estate.module.compute_ubuntu["uat"].aws_instance.ubuntu["4"]
+  to   = module.estate.module.compute_ubuntu["uat"].aws_instance.ubuntu["client"]
+}
+moved {
+  from = module.estate.module.compute_ubuntu["dev"].aws_instance.ubuntu["1"]
+  to   = module.estate.module.compute_ubuntu["dev"].aws_instance.ubuntu["web"]
+}
+moved {
+  from = module.estate.module.compute_ubuntu["dev"].aws_instance.ubuntu["2"]
+  to   = module.estate.module.compute_ubuntu["dev"].aws_instance.ubuntu["middleware"]
+}
+moved {
+  from = module.estate.module.compute_ubuntu["dev"].aws_instance.ubuntu["3"]
+  to   = module.estate.module.compute_ubuntu["dev"].aws_instance.ubuntu["db"]
+}
+moved {
+  from = module.estate.module.compute_ubuntu["dev"].aws_instance.ubuntu["4"]
+  to   = module.estate.module.compute_ubuntu["dev"].aws_instance.ubuntu["client"]
+}

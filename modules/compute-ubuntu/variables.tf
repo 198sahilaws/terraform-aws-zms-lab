@@ -31,17 +31,6 @@ variable "trusted_cidrs" {
   default     = []
 }
 
-variable "name_by_role" {
-  description = "Name instances \"{name_prefix}-{role}\" instead of \"{name_prefix}-ubuntu-{index}\". Only safe when every role value is unique, which a precondition on the instance enforces. Intended for topologies with exactly one host per role, where \"zms-ring-prod-web\" is far more useful than \"zms-ring-prod-ubuntu-1\". The for_each KEY is unchanged either way, so flipping this renames in place — it does not replace instances."
-  type        = bool
-  default     = false
-}
-
-variable "subnet_ids" {
-  description = "Private EC2 subnet IDs, one per AZ. Servers are round-robined across these (i.e. across AZs)."
-  type        = list(string)
-}
-
 variable "key_name" {
   description = "EC2 key pair name for SSH access (the shared generated key)."
   type        = string
@@ -60,7 +49,7 @@ variable "kms_key_id" {
 }
 
 variable "instance_type" {
-  description = "Instance type for all Ubuntu servers."
+  description = "Default instance type for Ubuntu hosts that set no instance_type."
   type        = string
   default     = "t3.medium"
 }
@@ -71,17 +60,35 @@ variable "root_volume_size" {
   default     = 30
 }
 
-variable "ubuntu_server_roles" {
-  description = "One entry per Ubuntu server (list length = count, 1-10). Lowercase role becomes the Role tag and the role_<value> Ansible group. Allowed: db, web, middleware, fileshare, client."
-  type        = list(string)
-  default     = ["db", "web"]
+variable "hosts" {
+  description = <<-EOT
+    Ubuntu hosts keyed by a stable host key, as in the Azure lab (decision 6).
+    The key is the instance's Terraform identity, its Name tag
+    ("<name_prefix>-<key><suffix>") and its DNS record, so adding, removing or
+    reordering one host never touches another. modules/estate resolves each
+    host's subnet, size and fixed IP before calling this module.
+
+      role          : Role tag -> role_<value> Ansible group
+      subnet_id     : subnet to launch into
+      instance_type : optional; null uses var.instance_type
+      private_ip    : optional fixed private IP; null lets AWS assign one
+      tags          : optional extra tags (the contract tags always win)
+  EOT
+  type = map(object({
+    role          = string
+    subnet_id     = string
+    instance_type = optional(string)
+    private_ip    = optional(string)
+    tags          = optional(map(string), {})
+  }))
+  default = {}
 
   validation {
-    condition     = length(var.ubuntu_server_roles) <= 10
-    error_message = "ubuntu_server_roles must contain at most 10 entries."
+    condition     = alltrue([for k, _ in var.hosts : can(regex("^[a-z][a-z0-9-]{0,22}$", k))])
+    error_message = "Host keys must be 1-23 characters: lowercase letters, digits, hyphens, starting with a letter."
   }
   validation {
-    condition     = alltrue([for r in var.ubuntu_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
+    condition     = alltrue([for h in values(var.hosts) : contains(["db", "web", "middleware", "fileshare", "client"], h.role)])
     error_message = "Allowed Linux roles are: db, web, middleware, fileshare, client."
   }
 }

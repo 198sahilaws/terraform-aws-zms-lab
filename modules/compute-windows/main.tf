@@ -1,19 +1,12 @@
 locals {
-  sfx      = var.suffix == "" ? "" : "-${var.suffix}"
-  az_count = length(var.subnet_ids)
+  sfx = var.suffix == "" ? "" : "-${var.suffix}"
 
-  # One instance per role entry, round-robining across AZ subnets: server i lands
-  # in subnet_ids[i % az_count]. Role is the (lowercase) value the operator
-  # assigned -> Role tag -> role_<value> inventory group. A dc/adc/rodc role
-  # additionally gets Domain_Controller=Enabled.
   instances = {
-    for idx, role in var.windows_server_roles : tostring(idx + 1) => {
-      subnet_index = idx % local.az_count
-      role         = role
+    for k, h in var.hosts : k => merge(h, {
       # Every flavour of domain controller: the forest-root DC, an ADDITIONAL
       # writable DC ("adc"), and a read-only DC.
-      is_dc = contains(["dc", "adc", "rodc"], role)
-    }
+      is_dc = contains(["dc", "adc", "rodc"], h.role)
+    })
   }
 
   # First-boot PowerShell: ensure the SSM agent is running, set the local admin
@@ -79,8 +72,9 @@ resource "aws_instance" "windows" {
   for_each = local.instances
 
   ami                    = data.aws_ssm_parameter.ami.value
-  instance_type          = var.instance_type
-  subnet_id              = var.subnet_ids[each.value.subnet_index]
+  instance_type          = coalesce(each.value.instance_type, var.instance_type)
+  subnet_id              = each.value.subnet_id
+  private_ip             = each.value.private_ip
   vpc_security_group_ids = [aws_security_group.windows.id]
   iam_instance_profile   = var.iam_instance_profile
   user_data              = local.user_data
@@ -96,13 +90,14 @@ resource "aws_instance" "windows" {
     volume_type = "gp3"
     encrypted   = true
     kms_key_id  = var.kms_key_id
-    tags        = merge(var.tags, { Name = "${var.name_prefix}-windows-${each.key}-root${local.sfx}" })
+    tags        = merge(var.tags, each.value.tags, { Name = "${var.name_prefix}-${each.key}-root${local.sfx}" })
   }
 
   tags = merge(
     var.tags,
+    each.value.tags,
     {
-      Name = "${var.name_prefix}-windows-${each.key}${local.sfx}"
+      Name = "${var.name_prefix}-${each.key}${local.sfx}"
       OS   = "windows"
       Role = each.value.role
     },

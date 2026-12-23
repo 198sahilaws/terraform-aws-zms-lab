@@ -1,27 +1,5 @@
 locals {
-  sfx      = var.suffix == "" ? "" : "-${var.suffix}"
-  az_count = length(var.subnet_ids)
-
-  # One instance per role entry, round-robining across AZ subnets: server i lands
-  # in subnet_ids[i % az_count]. The lowercase role value becomes the Role tag and
-  # therefore the role_<value> Ansible inventory group.
-  instances = {
-    for idx, role in var.ubuntu_server_roles : tostring(idx + 1) => {
-      subnet_index = idx % local.az_count
-      role         = role
-    }
-  }
-
-  # Instance and root-volume names. The default branch reproduces the historic
-  # "{prefix}-ubuntu-{index}{sfx}" / "{prefix}-ubuntu-{index}-root{sfx}" forms
-  # character for character — including the suffix sitting AFTER "-root" — so
-  # turning name_by_role off leaves adds / web-app / custom with no plan diff.
-  instance_names = {
-    for k, v in local.instances : k => var.name_by_role ? "${var.name_prefix}-${v.role}${local.sfx}" : "${var.name_prefix}-ubuntu-${k}${local.sfx}"
-  }
-  root_volume_names = {
-    for k, v in local.instances : k => var.name_by_role ? "${var.name_prefix}-${v.role}-root${local.sfx}" : "${var.name_prefix}-ubuntu-${k}-root${local.sfx}"
-  }
+  sfx = var.suffix == "" ? "" : "-${var.suffix}"
 
   # vpc_cidr is the primary trust boundary; trusted_cidrs widens it without
   # widening the VPC. With trusted_cidrs empty this is exactly [var.vpc_cidr].
@@ -70,22 +48,12 @@ resource "aws_security_group" "ubuntu" {
 }
 
 resource "aws_instance" "ubuntu" {
-  for_each = local.instances
-
-  # Duplicate roles are harmless under the default naming (the index keeps names
-  # apart) but would give two hosts the same Name tag under name_by_role. This is
-  # a precondition rather than a variable validation because cross-variable
-  # validation needs Terraform 1.9 and this repo targets >= 1.5.
-  lifecycle {
-    precondition {
-      condition     = !var.name_by_role || length(distinct(var.ubuntu_server_roles)) == length(var.ubuntu_server_roles)
-      error_message = "name_by_role = true requires every entry in ubuntu_server_roles to be unique; two hosts would otherwise share a Name tag."
-    }
-  }
+  for_each = var.hosts
 
   ami                    = data.aws_ssm_parameter.ami.value
-  instance_type          = var.instance_type
-  subnet_id              = var.subnet_ids[each.value.subnet_index]
+  instance_type          = coalesce(each.value.instance_type, var.instance_type)
+  subnet_id              = each.value.subnet_id
+  private_ip             = each.value.private_ip
   key_name               = var.key_name
   vpc_security_group_ids = [aws_security_group.ubuntu.id]
   iam_instance_profile   = var.iam_instance_profile
@@ -102,7 +70,7 @@ resource "aws_instance" "ubuntu" {
     volume_type = "gp3"
     encrypted   = true
     kms_key_id  = var.kms_key_id
-    tags        = merge(var.tags, { Name = local.root_volume_names[each.key] })
+    tags        = merge(var.tags, each.value.tags, { Name = "${var.name_prefix}-${each.key}-root${local.sfx}" })
   }
 
   # On Ubuntu the SSM agent is delivered as a SNAP, so the unit is named
@@ -117,8 +85,8 @@ resource "aws_instance" "ubuntu" {
   # OS=linux puts these hosts in os_linux (SSH + become settings).
   # Distro=ubuntu selects inventory/group_vars/distro_ubuntu.yml (login user
   # ubuntu, apt package handling). Role drives which playbooks target the host.
-  tags = merge(var.tags, {
-    Name   = local.instance_names[each.key]
+  tags = merge(var.tags, each.value.tags, {
+    Name   = "${var.name_prefix}-${each.key}${local.sfx}"
     OS     = "linux"
     Distro = "ubuntu"
     Role   = each.value.role

@@ -127,22 +127,22 @@ output "windows_bastion_private_ip" {
 }
 
 output "amazon_linux_instance_ids" {
-  description = "Map of logical name => Amazon Linux instance ID."
+  description = "Map of host key => Amazon Linux instance ID."
   value       = module.estate.amazon_linux_instance_ids
 }
 
 output "amazon_linux_private_ips" {
-  description = "Map of logical name => Amazon Linux private IP."
+  description = "Map of host key => Amazon Linux private IP."
   value       = module.estate.amazon_linux_private_ips
 }
 
 output "ubuntu_instance_ids" {
-  description = "Map of logical name => Ubuntu instance ID."
+  description = "Map of host key => Ubuntu instance ID."
   value       = module.estate.ubuntu_instance_ids
 }
 
 output "ubuntu_private_ips" {
-  description = "Map of logical name => Ubuntu private IP."
+  description = "Map of host key => Ubuntu private IP."
   value       = module.estate.ubuntu_private_ips
 }
 
@@ -152,12 +152,12 @@ output "linux_private_ips" {
 }
 
 output "sles_instance_ids" {
-  description = "Map of logical name (sles15-1, sles16-1, ...) => SLES instance ID (empty when enable_sles_compute is false)."
+  description = "Map of host key => SLES instance ID (empty when no linux_hosts entry has distro sles)."
   value       = module.estate.sles_instance_ids
 }
 
 output "sles_private_ips" {
-  description = "Map of logical name => SLES private IP (empty when disabled)."
+  description = "Map of host key => SLES private IP (empty when no host uses that distro)."
   value       = module.estate.sles_private_ips
 }
 
@@ -167,12 +167,12 @@ output "sles_ami_ids" {
 }
 
 output "rhel_instance_ids" {
-  description = "Map of logical name (rhel8-1, rhel9-1, ...) => RHEL instance ID (empty when enable_rhel_compute is false)."
+  description = "Map of host key => RHEL instance ID (empty when no linux_hosts entry has distro rhel)."
   value       = module.estate.rhel_instance_ids
 }
 
 output "rhel_private_ips" {
-  description = "Map of logical name => RHEL private IP (empty when disabled)."
+  description = "Map of host key => RHEL private IP (empty when no host uses that distro)."
   value       = module.estate.rhel_private_ips
 }
 
@@ -182,17 +182,17 @@ output "rhel_ami_ids" {
 }
 
 output "windows_instance_ids" {
-  description = "Map of logical name => Windows instance ID."
+  description = "Map of host key => Windows instance ID."
   value       = module.estate.windows_instance_ids
 }
 
 output "windows_private_ips" {
-  description = "Map of logical name => Windows private IP."
+  description = "Map of host key => Windows private IP."
   value       = module.estate.windows_private_ips
 }
 
 output "windows_public_ips" {
-  description = "Map of logical name => Windows public IP (empty: these hosts are private)."
+  description = "Map of host key => Windows public IP (empty: these hosts are private)."
   value       = module.estate.windows_public_ips
 }
 
@@ -260,6 +260,16 @@ output "stack_suffix" {
 output "connection_details_file" {
   description = "Path to the generated connection-details.txt (instance names, IDs, subnets, IPs, SSH/RDP)."
   value       = module.estate.connection_details_file
+}
+
+output "dc_private_ip" {
+  description = "Fixed private IP of the forest-root DC (dc_ip_host_numbers.dc in its subnet unless the host sets private_ip); null without a dc host."
+  value       = module.estate.dc_private_ip
+}
+
+output "domain_controller_ips" {
+  description = "Map of host key => fixed private IP for every domain controller (dc, adc, rodc)."
+  value       = module.estate.domain_controller_ips
 }
 
 output "verify_control_node" {

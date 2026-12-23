@@ -229,6 +229,9 @@ module "bastion" {
   bastion_allowed_cidrs = var.bastion_allowed_cidrs
   iam_instance_profile  = module.deployment.instance_profile_name
   kms_key_id            = local.ebs_kms_key_id
+
+  # Flow tests: the control node SSHes to the bastion to originate F5/F6.
+  ssh_source_security_group_ids = var.enable_ansible_control ? [module.ansible_control[0].security_group_id] : []
 }
 
 locals {
@@ -247,15 +250,14 @@ locals {
 #   name_prefix   "{base}-{ring}", so names read zms-ringfence-prod-web-<sfx>
 #   vpc_cidr      the RING's supernet, not the VPC's — this is the fence
 #   trusted_cidrs the shared admin plane, re-admitted so operations still work
-#   subnet_ids    the ring's subnets IN TIER ORDER
-#   roles         var.tiers, the same order
+#   hosts         one host per tier, keyed by the tier name, in that tier's
+#                 subnet
 #
-# The last two lines are a pair. modules/compute-ubuntu places host i into
-# subnet_ids[i % length(subnet_ids)], so passing the tier list as the role list
-# and the tier subnets in tier order makes that modulo an identity mapping:
-# web -> the web subnet, middleware -> the middleware subnet, and so on. Both
-# orderings come from the single var.tiers list precisely so they cannot drift
-# apart — which is also why appending a tier is safe and reordering one is not.
+# Keyed by tier name, as in the Azure lab ("<ring>-<tier>" once flattened
+# below), so adding a tier adds one host per ring and touches no other. The
+# subnet still comes from the tier's POSITION (the ring's subnets are carved in
+# var.tiers order), which is why reordering var.tiers would move hosts between
+# subnets: append new tiers at the end.
 module "compute_ubuntu" {
   source   = "../compute-ubuntu"
   for_each = local.environments_by_name
@@ -266,23 +268,24 @@ module "compute_ubuntu" {
   vpc_id               = module.network.vpc_id
   vpc_cidr             = module.network.environment_cidrs[each.key]
   trusted_cidrs        = module.network.shared_cidrs
-  subnet_ids           = module.network.environment_subnet_ids[each.key]
   key_name             = module.keypair.key_name
   iam_instance_profile = module.deployment.instance_profile_name
   kms_key_id           = local.ebs_kms_key_id
   instance_type        = each.value.instance_type != null ? each.value.instance_type : var.ubuntu_instance_type
-  ubuntu_server_roles  = var.tiers
   ami_ssm_parameter    = var.ubuntu_ami_ssm_parameter
 
-  # One host per role per ring, so name by role: "prod-web" beats "prod-ubuntu-1".
-  name_by_role = true
+  hosts = {
+    for i, tier in var.tiers : tier => {
+      role      = tier
+      subnet_id = module.network.environment_subnet_ids[each.key][i]
+    }
+  }
 }
 
 locals {
   # Flat {ring}-{tier} addressing, rebuilt per ring rather than merged from each
-  # call's dns_records output — those key on the module's for_each index
-  # ("ubuntu-1"), which is identical in every ring and would collapse three
-  # rings into one on merge.
+  # call's dns_records output — those key on the host key ("web"), which is
+  # identical in every ring and would collapse three rings into one on merge.
   #
   # KEYS MUST BE KNOWN AT PLAN TIME. This index is therefore built from
   # roles_by_key, which compute-ubuntu derives from its INPUT variable, and not

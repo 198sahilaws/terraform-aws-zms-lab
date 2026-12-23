@@ -1,56 +1,40 @@
 locals {
-  sfx      = var.suffix == "" ? "" : "-${var.suffix}"
-  az_count = length(var.subnet_ids)
+  sfx = var.suffix == "" ? "" : "-${var.suffix}"
 
-  # One pool per RHEL major version. A pool with an EMPTY role list is simply not
-  # deployed, so an operator can run RHEL 9 only, or 8 + 10, without extra flags.
+  # One pool per RHEL major version. A pool no host asks for is simply not
+  # looked up, so an estate can run RHEL 9 only, or 8 + 10, side by side.
   pools = {
     rhel8 = {
       major       = "8"
-      roles       = var.rhel8_server_roles
       ami_id      = var.rhel8_ami_id
       name_filter = var.rhel8_ami_name_filter
     }
     rhel9 = {
       major       = "9"
-      roles       = var.rhel9_server_roles
       ami_id      = var.rhel9_ami_id
       name_filter = var.rhel9_ami_name_filter
     }
     rhel10 = {
       major       = "10"
-      roles       = var.rhel10_server_roles
       ami_id      = var.rhel10_ami_id
       name_filter = var.rhel10_ami_name_filter
     }
   }
 
-  # Pools that will actually produce instances.
-  active_pools = { for k, v in local.pools : k => v if length(v.roles) > 0 }
+  # Pools that will actually produce instances: the majors some host asks for.
+  active_pools = {
+    for k, v in local.pools : k => v
+    if contains([for h in values(var.hosts) : h.os_version], v.major)
+  }
 
   # Pools that need an AMI lookup (active, and no explicit ID pinned).
   lookup_pools = { for k, v in local.active_pools : k => v if v.ami_id == "" }
 
-  # Expand each active pool into one instance per role entry, round-robining the
-  # list index across the AZ subnets: server i of a pool lands in
-  # subnet_ids[i % az_count]. Keys are "<pool>-<n>", e.g. "rhel9-1".
-  pool_maps = [
-    for pool, cfg in local.active_pools : {
-      for idx, role in cfg.roles : "${pool}-${idx + 1}" => {
-        pool         = pool
-        major        = cfg.major
-        role         = role
-        subnet_index = idx % local.az_count
-      }
-    }
-  ]
-  # Guard the splat: merge() requires at least one argument, and pool_maps is an
-  # EMPTY list when every major-version role list is empty (a reachable state —
-  # enable_rhel_compute = true with rhel8/9/10 all unset). Without this guard
-  # `merge()` fails at plan time with "Not enough function arguments".
-  # Single-version modules (compute-amazonlinux, compute-ubuntu) cannot hit this,
-  # because their role list is validated to hold at least one entry.
-  instances = length(local.pool_maps) > 0 ? merge(local.pool_maps...) : {}
+  # One instance per host, tagged with its pool ("rhel10") so it picks up that
+  # pool's AMI.
+  instances = {
+    for k, h in var.hosts : k => merge(h, { pool = "rhel${h.os_version}", major = h.os_version })
+  }
 
   # Resolved AMI per pool: explicit ID wins, else the discovered image.
   pool_ami_ids = {
@@ -147,8 +131,9 @@ resource "aws_instance" "rhel" {
   for_each = local.instances
 
   ami                    = local.pool_ami_ids[each.value.pool]
-  instance_type          = var.instance_type
-  subnet_id              = var.subnet_ids[each.value.subnet_index]
+  instance_type          = coalesce(each.value.instance_type, var.instance_type)
+  subnet_id              = each.value.subnet_id
+  private_ip             = each.value.private_ip
   key_name               = var.key_name
   vpc_security_group_ids = [aws_security_group.rhel.id]
   iam_instance_profile   = var.iam_instance_profile
@@ -165,7 +150,7 @@ resource "aws_instance" "rhel" {
     volume_type = "gp3"
     encrypted   = true
     kms_key_id  = var.kms_key_id
-    tags        = merge(var.tags, { Name = "${var.name_prefix}-${each.key}-root${local.sfx}" })
+    tags        = merge(var.tags, each.value.tags, { Name = "${var.name_prefix}-${each.key}-root${local.sfx}" })
   }
 
   # First-boot: best-effort SSM agent enable. Red Hat AMIs do not ship the agent
@@ -183,7 +168,7 @@ resource "aws_instance" "rhel" {
   # mariadb and samba behave the same across 8/9/10.
   # OSVersion carries the major so a specific release can still be targeted via
   # the osver_<major> inventory group (e.g. --limit 'role_web:&osver_8').
-  tags = merge(var.tags, {
+  tags = merge(var.tags, each.value.tags, {
     Name      = "${var.name_prefix}-${each.key}${local.sfx}"
     OS        = "linux"
     Distro    = "rhel"

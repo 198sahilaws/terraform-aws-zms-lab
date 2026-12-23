@@ -25,11 +25,6 @@ variable "vpc_cidr" {
   type        = string
 }
 
-variable "subnet_ids" {
-  description = "Private EC2 subnet IDs, one per AZ. Servers are round-robined across these (i.e. across AZs)."
-  type        = list(string)
-}
-
 variable "iam_instance_profile" {
   description = "IAM instance profile name granting SSM access."
   type        = string
@@ -55,7 +50,7 @@ variable "windows_admin_password" {
 }
 
 variable "instance_type" {
-  description = "Instance type for all Windows servers."
+  description = "Default instance type for Windows hosts that set no instance_type."
   type        = string
   default     = "t3.medium"
 }
@@ -66,25 +61,52 @@ variable "root_volume_size" {
   default     = 50
 }
 
-variable "windows_server_roles" {
-  description = "One entry per Windows server (list length = count, 1-10). Each lowercase value becomes the Role tag and the role_<value> inventory group (e.g. [\"dc\", \"web\"]). Roles \"dc\" (forest root), \"adc\" (additional writable DC) and \"rodc\" (read-only DC) also get Domain_Controller=Enabled. Round-robined across AZs by list order."
-  type        = list(string)
-  default     = ["dc", "web"]
+variable "hosts" {
+  description = <<-EOT
+    Windows hosts keyed by a stable host key, as in the Azure lab (decision 6).
+    The key is the instance's Terraform identity, its Name tag
+    ("<name_prefix>-<key><suffix>") and its DNS record, so adding, removing or
+    reordering one host never touches another. Keys are at most 8 characters,
+    as in the Azure lab, where the key is also the Windows computer name
+    ("<prefix>-<key>", 15-character limit). modules/estate resolves each host's
+    subnet, size and fixed IP before calling this module; it gives dc, adc and
+    rodc a fixed IP unless the host sets one.
+
+      role          : dc (forest root) | adc (additional writable DC) |
+                      rodc | fileshare | web | client -> Role tag and the
+                      role_<value> Ansible group. dc, adc and rodc also get
+                      Domain_Controller=Enabled.
+      subnet_id     : subnet to launch into
+      instance_type : optional; null uses var.instance_type
+      private_ip    : optional fixed private IP; null lets AWS assign one
+      tags          : optional extra tags (the contract tags always win)
+  EOT
+  type = map(object({
+    role          = string
+    subnet_id     = string
+    instance_type = optional(string)
+    private_ip    = optional(string)
+    tags          = optional(map(string), {})
+  }))
+  default = {}
 
   validation {
-    condition     = length(var.windows_server_roles) <= 10
-    error_message = "windows_server_roles must contain at most 10 entries."
+    condition     = alltrue([for k, _ in var.hosts : can(regex("^[a-z][a-z0-9-]{0,7}$", k))])
+    error_message = "Windows host keys must be 1-8 characters: lowercase letters, digits, hyphens, starting with a letter."
   }
-
   validation {
-    # The forest-root DC must be instance 1: windows-adds.yml builds the forest
-    # on role_dc and every later Windows play assumes that domain exists.
-    #
-    # try() is required, not decorative: HCL's || does NOT short-circuit around
-    # errors, so [0] is still indexed on an empty list and raises "Invalid
-    # index" before the || is ever applied. The length() guard alone is a no-op.
-    condition     = length(var.windows_server_roles) == 0 || try(var.windows_server_roles[0], null) == "dc"
-    error_message = "The FIRST entry of windows_server_roles must be \"dc\"."
+    condition     = alltrue([for h in values(var.hosts) : contains(["dc", "adc", "rodc", "fileshare", "web", "client"], h.role)])
+    error_message = "Allowed Windows roles are: dc, adc, rodc, fileshare, web, client."
+  }
+  validation {
+    # windows-adds.yml builds a forest on EVERY role_dc host, so a second dc
+    # would build a second, separate forest with the same name.
+    condition     = length(var.hosts) == 0 || length([for h in values(var.hosts) : h if h.role == "dc"]) == 1
+    error_message = "Exactly one Windows host must have role dc. A second dc would build a second forest; use adc for an additional writable DC."
+  }
+  validation {
+    condition     = length([for h in values(var.hosts) : h if h.role == "adc"]) <= 1 && length([for h in values(var.hosts) : h if h.role == "rodc"]) <= 1
+    error_message = "At most one adc and one rodc (each takes a fixed IP from dc_ip_host_numbers)."
   }
 }
 

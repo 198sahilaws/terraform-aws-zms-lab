@@ -189,7 +189,7 @@ by ring, with the commands to reach each one and to test the fence.
 |---|---|
 | `modules/network-ringfence` | sibling of `modules/network`; supernet-per-ring layout instead of tier-per-AZ |
 | `modules/estate-ringfenced` | sibling of `modules/estate`; instantiates `compute-ubuntu` once per ring |
-| `modules/compute-ubuntu` | **shared, unmodified in behaviour** — gained `trusted_cidrs` (default `[]`) and `name_by_role` (default `false`), both inert for existing deployments |
+| `modules/compute-ubuntu` | **shared** — takes a `hosts` map keyed by host name (one host per tier here, keyed by the tier: `web`, `middleware`, `db`, `client`), and `trusted_cidrs` (default `[]`) to re-admit the shared admin plane. The switch from position keys to tier keys is covered by `moved` blocks in `main.tf`, so existing rings are renamed in state, not rebuilt |
 
 The two new modules are siblings rather than new flags on the originals. That is
 honest duplication: parameterising `modules/estate` to support both shapes would

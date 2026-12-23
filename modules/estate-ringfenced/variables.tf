@@ -46,13 +46,13 @@ variable "environments" {
 }
 
 variable "tiers" {
-  description = "Ordered list of tiers built in EVERY ring. A tier name is simultaneously the subnet's Tier tag, the instance's Role tag, and therefore the role_<value> Ansible group — so the values must be real Linux roles. Order matters twice over: it is the subnet order and the instance order, and those two have to agree for role N to land in tier N's subnet. Append-only, like the subnet list it drives."
+  description = "Ordered list of tiers built in EVERY ring. A tier name is simultaneously the subnet's Tier tag, the instance's Role tag and host key (\"<ring>-<tier>\" in DNS), and therefore the role_<value> Ansible group — so the values must be real Linux roles. Order sets the subnet each tier gets, so append new tiers at the end; reordering would move hosts between subnets."
   type        = list(string)
   default     = ["web", "middleware", "db", "client"]
 
   validation {
     condition     = length(var.tiers) > 0 && length(var.tiers) <= 10
-    error_message = "tiers must contain between 1 and 10 entries (the compute module caps a pool at 10 hosts)."
+    error_message = "tiers must contain between 1 and 10 entries."
   }
   validation {
     condition     = length(distinct(var.tiers)) == length(var.tiers)

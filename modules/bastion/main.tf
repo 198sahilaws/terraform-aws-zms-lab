@@ -21,6 +21,20 @@ resource "aws_security_group" "bastion" {
     cidr_blocks = var.bastion_allowed_cidrs
   }
 
+  # SSH from the Ansible control node, for the flow tests
+  # (playbooks/flow-bastion.yml runs F5/F6/N6 FROM this host). Same rule as the
+  # Azure lab's "Ansible -> Bastion 22".
+  dynamic "ingress" {
+    for_each = length(var.ssh_source_security_group_ids) > 0 ? [1] : []
+    content {
+      description     = "SSH from the Ansible control node (flow tests)"
+      from_port       = 22
+      to_port         = 22
+      protocol        = "tcp"
+      security_groups = var.ssh_source_security_group_ids
+    }
+  }
+
   egress {
     description = "All egress (reach private hosts, SSM endpoints, package mirrors)"
     from_port   = 0

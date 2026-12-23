@@ -1,15 +1,15 @@
 output "instance_ids" {
-  description = "Map of logical name (e.g. sles15-1, sles16-1) => SLES instance ID."
+  description = "Map of host key => SLES instance ID."
   value       = { for k, i in aws_instance.sles : k => i.id }
 }
 
 output "private_ips" {
-  description = "Map of logical name => private IP."
+  description = "Map of host key => private IP."
   value       = { for k, i in aws_instance.sles : k => i.private_ip }
 }
 
 output "public_ips" {
-  description = "Map of logical name => public IP (empty for these private hosts)."
+  description = "Map of host key => public IP (empty for these private hosts)."
   value       = { for k, i in aws_instance.sles : k => i.public_ip }
 }
 
@@ -24,7 +24,7 @@ output "ami_ids" {
 }
 
 output "dns_records" {
-  description = "Map of hostname => private IP for DNS registration. Keys are already pool-scoped (sles16-1), so no extra prefix is needed."
+  description = "Map of host key => private IP for DNS registration. modules/estate keeps host keys unique across every compute module."
   value       = { for k, i in aws_instance.sles : k => i.private_ip }
 }
 

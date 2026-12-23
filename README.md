@@ -93,11 +93,13 @@ deployment's identity, and it is checked into git rather than living in an
 un-versioned `terraform.tfvars`.
 
 If you need a different shape, use `examples/custom` — do not edit the fixed
-ones. `custom` mirrors 73 of the estate module's 74 inputs — all but `base_name`,
-which `modules/naming` composes — and adds five of its own (`name_prefix`,
-`environment`, `project`, `owner`, `cost_center`) to feed that module: 78
-variables in total. It is a drop-in replacement for the old repository root, so
-an existing `terraform.tfvars` works there unchanged.
+ones. `custom` mirrors 65 of the estate module's 67 inputs — all but `base_name`,
+which `modules/naming` composes, and `publish_ad_domain`, which `custom` always
+sets — and adds five of its own (`name_prefix`, `environment`, `project`,
+`owner`, `cost_center`) to feed that module: 70 variables in total. Hosts are
+described by `linux_hosts` and `windows_hosts`, the same shape as the Azure lab
+(see [Servers, host keys & AZ placement](#servers-host-keys--az-placement)); a
+`terraform.tfvars` written for the old per-distro role lists has to be converted.
 
 The mirror is **hand-maintained**. A new estate input has to be copied into
 `examples/custom/variables.tf` and threaded through its `main.tf` by hand or
@@ -108,21 +110,20 @@ shared the MySQL root password.
 
 ### Why two writable DCs need two different roles
 
-`windows_server_roles` in the `adds` deployment is `["dc", "adc", "rodc",
-"client", "fileshare"]`, not `["dc", "dc", ...]`. The Ansible playbook
+`windows_hosts` in the `adds` deployment holds `dc`, `adc`, `rodc`, `client` and
+`share` (role `fileshare`), the same keys as the Azure lab's adds example, with
+one `dc` and one `adc` rather than two `dc`s. The Ansible playbook
 `windows-adds.yml` runs `microsoft.ad.domain`, which **creates a forest**, against
 every host in `role_dc` — so two hosts tagged `Role=dc` would each build their own
 `alcor.co.in` rather than one joining the other. `role_adc` is promoted into the
 **existing** forest by `windows-adc.yml` (`microsoft.ad.domain_controller`,
-writable). Order matters: `dc` must be first, and the estate module enforces it.
+writable). The estate module rejects a second `dc` (and a second `adc` or `rodc`).
 
-The list is also **append-only**: `modules/compute-windows` keys its `for_each` on
-`tostring(idx + 1)`, so an entry's position *is* the instance's identity.
-`fileshare` therefore sits last, after `client`, rather than next to it — putting
-it anywhere else would rename every host after the insertion point and Terraform
-would destroy and recreate them.
+The three DCs have **fixed private IPs**, `.10`, `.11` and `.12` of their subnets
+(`terraform output domain_controller_ips`); see
+[Fixed domain-controller IPs](#fixed-domain-controller-ips).
 
-That fifth host exists to give `playbooks/windows-share.yml` somewhere to land;
+The `share` host exists to give `playbooks/windows-share.yml` somewhere to land;
 `converge.sh` has always run that play, and until now no deployment provided a
 `role_fileshare` Windows host for it. It is a plain domain member (no
 `Domain_Controller` tag), so `windows-domain-join.yml` joins it first and the
@@ -173,7 +174,7 @@ SMB: the Windows SG already admits every port from the whole VPC.
    ┌─────────────┴───────────┐ ┌──────────┴──────────────┐
    │ Private app subnet AZ-a │ │ Private app subnet AZ-b │  no public IPs
    │  Amazon Linux / Ubuntu  │ │  Amazon Linux / Ubuntu  │  IMDSv2, encrypted EBS
-   │  Windows  ◀── round-robin server counts across AZs ──▶ │
+   │  Windows  ◀── each host in its zone (or hashed AZ) ──▶ │
    └─────────────────────────┘ └─────────────────────────┘
    ┌─────────────────────────┐ ┌─────────────────────────┐
    │ Private EKS subnet AZ-a │ │ Private EKS subnet AZ-b │  tagged for future EKS
@@ -526,12 +527,12 @@ single subnet in the first AZ and hosts the Ansible control node.
 The `dns` module creates a **Route 53 private hosted zone** (`private_dns_zone_name`,
 default `internal.example.local`) associated with the VPC, and one **A record per
 host**, generated dynamically from a map so adding an instance auto-registers it.
-Each compute module contributes its own prefix, so the record names are
-`bastion`, `winbastion`, `amazon-<n>`, `ubuntu-<n>`, `sles15-<n>` / `sles16-<n>`,
-`rhel8-<n>` / `rhel9-<n>` / `rhel10-<n>`, `win-<n>`, `ansible-control`, and a
-stable `repo` alias — e.g. `ubuntu-1.internal.example.local`. **There is no
-`linux-` prefix**; the per-distro prefix is what keeps the maps from colliding
-when they are merged.
+Each host's record is its host key (as in the Azure lab), so the record names are
+`bastion`, `winbastion`, `ansible-control`, a stable `repo` alias, and every key in
+`linux_hosts` and `windows_hosts` — e.g. `web.internal.example.local`. Keys are
+unique across both maps (checked at plan time), which is what keeps the merged
+record map from colliding. The ring-fenced estate names its records
+`<ring>-<tier>` (`prod-web`).
 
 ---
 
@@ -552,6 +553,17 @@ public subnet with an Elastic IP. SSH (22) ingress is restricted to
 `bastion_allowed_cidrs`; egress is open so it can reach private hosts and package
 mirrors. IMDSv2 enforced, root volume encrypted (KMS), SSM instance profile attached.
 It is the jump host into the private estate (Linux SSH, Windows RDP, control-node SSH).
+It also admits SSH from the Ansible control node's security group, so the flow tests
+(`playbooks/flow-bastion.yml` in the Ansible repo) can originate F5/F6 from it.
+
+The optional **Windows bastion** (`enable_windows_bastion`) takes RDP from
+`bastion_allowed_cidrs`. With `windows_bastion_winrm` (default true, as in the Azure
+lab) its first-boot script also stands up a WinRM HTTPS listener on 5986, reachable
+only from the control node's security group, for the same flow tests. It is tagged
+`OS=bastion`, so no configuration play ever targets it. Turning the setting on or off
+changes `user_data`, which AWS applies by stopping and starting the bastion; the
+script runs at first boot only, so an existing bastion gets the listener when it is
+rebuilt.
 
 ---
 
@@ -561,71 +573,80 @@ Both compute modules launch into the private application subnets, with no public
 IMDSv2 enforced, KMS-encrypted root volumes, and the SSM instance profile. AMIs resolve
 from SSM public parameters.
 
-### Servers, explicit roles & round-robin AZ placement
+### Servers, host keys & AZ placement
 
-The estate is defined by **three role-list variables**, one per OS. Each list has
-**one entry per server** (list length = server count, minimum 2), and the value is
-that server's **role**:
+The estate is defined by **two host maps**, the same shape as the Azure lab:
+`linux_hosts` and `windows_hosts`. Each entry is **one server**, and its **key is
+the server's name**: its Terraform identity, its `Name` tag
+(`<prefix>-<environment>-<key>-<suffix>`) and its DNS record. Keys never shift, so
+adding, removing or reordering one server touches only that server.
 
-| Variable | OS | Default AMI | Default |
+```hcl
+linux_hosts = {
+  web    = { distro = "ubuntu", role = "web" }
+  db     = { distro = "ubuntu", role = "db", size = "t3.large" }
+  rh-app = { distro = "rhel", os_version = "9", role = "web", zone = "2" }
+}
+windows_hosts = {
+  dc   = { role = "dc" }
+  adc  = { role = "adc" }
+  file = { role = "fileshare" }
+}
+```
+
+| Field | Linux | Windows | Meaning |
 |---|---|---|---|
-| `amazon_linux_server_roles` | Amazon Linux 2023 | `amazon_linux_ami_ssm_parameter` | `["db", "web"]` |
-| `ubuntu_server_roles` | Ubuntu 24.04 | `ubuntu_ami_ssm_parameter` | `["db", "web"]` |
-| `windows_server_roles` | Windows Server 2022 | `windows_ami_ssm_parameter` | `[]` — no Windows hosts unless you ask for them |
+| `distro` | required | — | `amazon`, `ubuntu`, `rhel`, `sles`: the `Distro` tag, and which compute module builds the host |
+| `os_version` | rhel `8`/`9`/`10`, sles `15`/`16` (required); omit for amazon/ubuntu | — | `OSVersion` tag and AMI pool; Amazon Linux and Ubuntu take their release from `*_ami_ssm_parameter` |
+| `role` | `db`, `web`, `middleware`, `fileshare`, `client` | `dc`, `adc`, `rodc`, `fileshare`, `web`, `client` | `Role` tag → `role_<value>` Ansible group |
+| `size` | optional | optional | instance type; default `<distro>_instance_type` / `windows_instance_type` |
+| `zone` | optional | optional | `"1"`..`"n"`, the n-th AZ of the estate. Unset: a stable hash of the key picks the AZ |
+| `private_ip` | optional | optional (DCs always fixed) | fixed private IP inside the host's subnet |
+| `subnet` | `private-app` (default), `private-k8s`, `management`, `public` | always `private-app` | subnet tier |
+| `tags` | optional | optional | extra tags; the contract tags always win |
 
-Roles are **lowercase canonical values**. Linux accepts `db`, `web`, `middleware`,
-`fileshare` and `client`; Windows accepts `dc`, `adc`, `rodc`, `web`, `fileshare`
-and `client`. Each becomes the `Role` tag and therefore the **`role_<value>`**
-Ansible inventory group (e.g. `Role=web` → group `role_web`), which is exactly
-what the control repo's playbooks target (`role_dc`, `role_web`, `role_db`,
-`role_middleware`, `role_fileshare`).
+Key rules, enforced at plan time: Linux keys 1-23 characters, Windows keys 1-8 (as
+in the Azure lab, where the key is also the computer name); lowercase letters,
+digits and hyphens; unique across both maps; `bastion`, `winbastion`,
+`ansible-control` and `repo` are reserved for the estate's own DNS records. A
+distro with no host is not deployed at all (there are no `enable_*` switches);
+`linux_hosts = {}` and `windows_hosts = {}` build an estate of bastions and the
+control node only.
 
-The group name is derived from the tag **verbatim**, so the casing is
-load-bearing: `Role=Middleware` yields `role_Middleware`, which matches no
-playbook and fails with a bare "no hosts matched".
+Inside the estate the hosts are routed by `distro` to the existing
+`modules/compute-{amazonlinux,ubuntu,rhel,sles}` modules and to
+`modules/compute-windows`. The Azure lab has one `compute-linux` module; the
+**input** is the same in both labs, which is what parity needs.
 
-Adding a role value means editing the allow-list in several places, not one, and
-the count differs by OS. The child-module validation is the real gate — miss it
-and `terraform plan` fails with a message that points at the module, not at your
-tfvars.
+**Placement depends only on the host itself.** The old role lists round-robined
+servers across AZs by list position, so inserting an entry moved every later
+server to a different AZ (and replaced it). Now a host's AZ is its `zone`, or a
+stable hash of its key when `zone` is unset, and no other host can change it.
+Set `zone` when you care which AZ a host lands in (the fixed examples set it on
+every host, reproducing where the old layout had put them).
 
-A **Linux** role has to be added in seven files: `modules/estate/variables.tf`,
+Roles are **lowercase canonical values**, and the group name is derived from the
+tag **verbatim**, so the casing is load-bearing: `Role=Middleware` yields
+`role_Middleware`, which matches no playbook and fails with a bare "no hosts
+matched".
+
+Adding a **Linux** role means editing the allow-list in seven files, one
+`contains([...])` each: `modules/estate/variables.tf`,
 `modules/estate-ringfenced/variables.tf` (the `tiers` variable),
 `examples/custom/variables.tf` (a hand-maintained mirror), and each of
-`modules/compute-{amazonlinux,ubuntu,sles,rhel}/variables.tf`. Because SLES
-carries two releases and RHEL three, that is 22 separate `contains([...])`
-conditions holding the identical list `["db", "web", "middleware", "fileshare",
-"client"]`. Grep for that literal and change every hit.
+`modules/compute-{amazonlinux,ubuntu,sles,rhel}/variables.tf`. Grep for the
+literal `["db", "web", "middleware", "fileshare", "client"]` and change every
+hit. A **Windows** role is in three: `modules/estate/variables.tf`,
+`examples/custom/variables.tf` and `modules/compute-windows/variables.tf`.
 
-A **Windows** role is easier: only `modules/estate/variables.tf` and
-`examples/custom/variables.tf` validate the values. `modules/compute-windows`
-deliberately has no role allow-list — it checks only the ≤10 length and the
-first-entry-must-be-`dc` rule — so an unrecognised Windows role is caught one
-level up or not at all.
-
-**The lists are append-only in practice.** `for_each` is keyed on the list index
-and the subnet is `subnet_ids[idx % az_count]`, so inserting or reordering an
-entry changes the name *and* the AZ of every server after it — which replaces
-instances you did not intend to touch. In `examples/web-app`, `middleware` is
-therefore the 4th entry even though it sits between web and db logically, and in
-`examples/adds` the file server is the 5th entry even though it belongs beside
-the client. Both look untidy on purpose.
-
-(SLES and RHEL key on `"<pool>-<idx + 1>"` — `rhel9-1` — rather than a bare
-index, because those families carry several releases side by side. Each release
-is its own pool, so appending to `rhel9_server_roles` leaves `rhel8` and `rhel10`
-alone. The append-only rule is the same within a pool.)
-
-Each OS list is distributed across the chosen availability zones using **round robin**
-by list order: server *i* lands in AZ `i % number_of_azs`. For example,
-`windows_server_roles = ["dc", "web", "fileshare"]` with two AZs:
-
-```
-windows-1 (dc) → AZ-a    windows-2 (web) → AZ-b    windows-3 (fileshare) → AZ-a
-```
-
-Instances are named `…-linux-amazon-1`, `…-windows-2`, etc.; the number of AZs is set by
-`availability_zones` / `az_count`.
+**Moving an estate built with the old role lists.** The fixed examples (`adds`,
+`web-app`, `multi-environment-ring-fencing`) ship `moved` blocks, so their first
+plan after the switch shows "has moved to" lines and in-place renames (Name tags,
+DNS records) instead of replacements; `adds` additionally replaces its three DCs
+to give them fixed IPs (below). In
+`custom` the new keys are your own, so Terraform cannot work out the mapping:
+rebuild, or `terraform state mv` each instance to its new key and set `zone` to
+the AZ it is in now (the tfvars example shows the commands).
 
 **The workload security groups are not per-port, and there are no SG-to-SG
 rules.** Each distro gets one SG whose single ingress rule is `from_port = 0`,
@@ -648,17 +669,10 @@ WinRM HTTPS listener (self-signed cert).
 Every instance carries the discovery tags **`OS`** (`linux`/`windows`), **`Role`** (the
 lowercase value you assigned), and **`Environment`** (from the standard tag set).
 
-Each OS family has its own on/off switch — `enable_amazon_linux_compute`,
-`enable_ubuntu_compute`, `enable_windows_compute` (all default **true**), plus
-`enable_sles_compute` and `enable_rhel_compute` (default **false**). When a toggle is
-false the matching module is not created at all and its role list is ignored, so you
-can leave the list populated and switch the family back on later. A role list may hold
-1–10 entries, or be empty when its family is disabled.
-
-**The first `windows_server_roles` entry must be `"dc"`.** `windows-adds.yml` builds the
-AD forest on the `role_dc` host and every later Windows play (additional DC, domain-join,
-RODC, IIS, share, client) assumes that domain exists, so the forest-root DC is always
-Windows instance 1. `["web", "dc"]` is rejected at plan time.
+**Exactly one Windows host may have role `"dc"`.** `windows-adds.yml` builds the
+AD forest on the `role_dc` host and every later Windows play (additional DC,
+domain-join, RODC, IIS, share, client) assumes that domain exists; a second `dc`
+is rejected at plan time.
 
 **Use `"adc"`, not a second `"dc"`, for an additional writable domain controller.**
 `windows-adds.yml` runs `microsoft.ad.domain`, which CREATES a forest, against every
@@ -673,6 +687,38 @@ A Windows server whose role is **`dc`**, **`adc`** or **`rodc`** additionally ca
 (`amazon` / `ubuntu` / `sles` / `rhel`) and an **`OSVersion`** tag for the multi-release
 families — `Distro` drives the SSH login user in Ansible (`ubuntu` → `ubuntu`, all
 others → `ec2-user`), since `Role` no longer encodes the OS flavor.
+
+
+### Fixed domain-controller IPs
+
+`dc`, `adc` and `rodc` always get a fixed private IP, as in the Azure lab and as
+Microsoft recommends for domain controllers: the host's own `private_ip`, or host
+number `dc_ip_host_numbers[role]` in its subnet (default `.10`, `.11`, `.12`).
+Read them back with `terraform output domain_controller_ips` (and
+`dc_private_ip` for the forest root).
+
+Why it matters here: the estate tracks the latest Windows AMI, so every new
+Windows AMI replaces the DCs on the next apply. Before, a replaced DC came back on
+a new DHCP address and every domain member, still pointing its DNS at the old
+one, lost the domain. Now a replaced DC comes back on the same address. The **AD
+data does not survive** a replacement: a replaced forest root is a new, empty
+forest, and the members must rejoin.
+
+To make sure AWS never hands a DC's address to another instance first, the estate
+creates an **explicit subnet CIDR reservation** (`aws_ec2_subnet_cidr_reservation`)
+for each `/29` that holds a default DC address (`.8`-`.15` with the default host
+numbers). AWS never auto-assigns an address from an explicit reservation, and
+every compute module waits for the reservations before launching. A host that
+sets its own `private_ip` gets no reservation, so pick an address inside one or
+accept that AWS may have assigned it already; the plan fails if a `private_ip`
+lies outside the host's subnet.
+
+Moving an existing estate to fixed DC IPs replaces its DCs (AWS cannot change an
+instance's primary private IP in place). A reservation can be created over
+addresses already in use; if a non-DC instance already holds `.10`-`.12` in a DC
+subnet, the DC launch fails with "address in use" until that instance is moved or
+rebuilt. Check first with
+`aws ec2 describe-network-interfaces --filters Name=subnet-id,Values=<subnet> --query 'NetworkInterfaces[].PrivateIpAddress'`.
 
 ---
 
@@ -818,12 +864,10 @@ Linux hosts. Bastion login user is `ubuntu`; Amazon Linux is `ec2-user`; Ubuntu 
 ```bash
 BASTION=$(terraform output -raw bastion_public_ip)
 KEY=$(terraform output -raw private_key_path)
-# These maps are keyed by POSITION in the role list, not by distro or hostname:
-# linux_private_ips  -> amazon-1, ubuntu-1, sles15-1, rhel9-1, ...
-# windows_private_ips -> "1", "2", "3", ...   (bare index; quote it in jq)
-terraform output -json linux_private_ips | jq .      # look before you guess
+# These maps are keyed by host key (the keys of linux_hosts / windows_hosts):
+terraform output -json linux_private_ips | jq .      # e.g. { "al-db": "10.0.10.37", ... }
 
-LINUX_IP=$(terraform output -json linux_private_ips | jq -r '."amazon-1"')
+LINUX_IP=$(terraform output -json linux_private_ips | jq -r '."al-db"')
 
 ssh -i "$KEY" -o ProxyJump=ubuntu@"$BASTION" ec2-user@"$LINUX_IP"   # Amazon Linux
 ssh -i "$KEY" -o ProxyJump=ubuntu@"$BASTION" ubuntu@"$LINUX_IP"     # Ubuntu
@@ -922,14 +966,15 @@ requires. On Linux/macOS the equivalent is `chmod 600 <key_name>.pem`.
 |---|---|---|---|
 | `bastion_instance_type` | string | `t3.micro` | Bastion size. |
 | `bastion_allowed_cidrs` | list(string) | — (**required**) | SSH source CIDRs (≥1); `0.0.0.0/0` allowed but discouraged. |
-| `amazon_linux_server_roles` | list(string) | `["db","web"]` | One entry per Amazon Linux server (**≥2**); lowercase role → `Role` tag → `role_<value>` group. |
-| `ubuntu_server_roles` | list(string) | `["db","web"]` | One entry per Ubuntu server (**≥2**); lowercase role → `Role` tag / group. Allowed: `db`, `web`, `middleware`, `fileshare`, `client`. **Append only** — the index is the `for_each` key and the AZ selector. |
-| `windows_server_roles` | list(string) | `["dc","web"]` | One entry per Windows server; first entry must be `dc`. Allowed: `dc`, `adc` (additional writable DC), `rodc`, `fileshare`, `web`, `client`. `dc`/`adc`/`rodc` also get `Domain_Controller=Enabled`. |
-| `amazon_linux_instance_type` | string | `t3.medium` | Size for all Amazon Linux servers. There is **no** single `linux_instance_type`; each family is sized separately. |
-| `ubuntu_instance_type` | string | `t3.medium` | Size for all Ubuntu servers. |
-| `sles_instance_type` | string | `t3.medium` | Size for all SLES servers (both the 15 and 16 pools). |
-| `rhel_instance_type` | string | `t3.medium` | Size for all RHEL servers (all three pools). |
-| `windows_instance_type` | string | `t3.large` | Size for all Windows servers. |
+| `windows_bastion_winrm` | bool | `true` | WinRM HTTPS (5986) on the Windows bastion, from the control node only, for the flow tests. |
+| `linux_hosts` | map(object) | `{}` (estate); smoke shape (`custom`) | Linux servers keyed by host key; see [Servers, host keys & AZ placement](#servers-host-keys--az-placement). |
+| `windows_hosts` | map(object) | `{}` (estate); `dc` + `win-web` (`custom`) | Windows servers keyed by host key (≤8 characters); exactly one `dc`, at most one `adc` and one `rodc`. |
+| `dc_ip_host_numbers` | map(number) | `{dc=10, adc=11, rodc=12}` | Host number of each DC's fixed IP in its subnet; see [Fixed domain-controller IPs](#fixed-domain-controller-ips). |
+| `amazon_linux_instance_type` | string | `t3.medium` | Default size for `amazon` hosts without `size`. There is **no** single `linux_instance_type`; each family has its own default. |
+| `ubuntu_instance_type` | string | `t3.medium` | Default size for `ubuntu` hosts. |
+| `sles_instance_type` | string | `t3.medium` | Default size for `sles` hosts (15 and 16). |
+| `rhel_instance_type` | string | `t3.medium` | Default size for `rhel` hosts (8, 9, 10). |
+| `windows_instance_type` | string | `t3.medium` | Default size for Windows hosts. |
 | `amazon_linux_ami_ssm_parameter` | string | AL2023 SSM param | Amazon Linux AMI source. |
 | `ubuntu_ami_ssm_parameter` | string | Ubuntu 24.04 SSM param | Ubuntu AMI source. |
 | `windows_ami_ssm_parameter` | string | Windows 2022 SSM param | Windows AMI source. |
@@ -948,12 +993,11 @@ requires. On Linux/macOS the equivalent is `chmod 600 <key_name>.pem`.
 | `reconverge_minutes` | number | `60` | Estate converge interval in minutes (15-1440); the node's own refresh runs at half. Changing it rebuilds the control node. |
 | `populate_ansible_secret` | bool | `true` | Write the consolidated secret JSON (SSH key + WinRM account) from Terraform. |
 
-Each `*_server_roles` list has one entry per server, up to 10; an empty list is
-allowed only when the matching `enable_*_compute` toggle is `false`. With `N`
-entries and `A` AZs, server `i` (0-indexed) is placed in AZ `i % A`. Assign roles
-from the canonical sets — Linux `db`, `web`, `middleware`, `fileshare`, `client`;
-Windows `dc`, `adc`, `rodc`, `fileshare`, `web`, `client` — so the `role_<value>`
-groups match the control-repo playbooks.
+Each `linux_hosts` / `windows_hosts` entry is one server, keyed by its name. A
+host lands in AZ `zone` (`"1"`..`"n"`), or in an AZ picked by a stable hash of its
+key. Assign roles from the canonical sets — Linux `db`, `web`, `middleware`,
+`fileshare`, `client`; Windows `dc`, `adc`, `rodc`, `fileshare`, `web`, `client` —
+so the `role_<value>` groups match the control-repo playbooks.
 
 ---
 
@@ -971,14 +1015,12 @@ groups match the control-repo playbooks.
 `bastion_private_ip`, `linux_instance_ids`, `linux_private_ips`, `linux_public_ips`,
 `windows_instance_ids`, `windows_private_ips`, `windows_public_ips`,
 `all_host_private_ips`, `all_host_public_ips`. (Workloads are private, so their
-public-IP maps are empty — only the bastion has a public IP.) The per-family maps
-are keyed by list position: `amazon-1`, `ubuntu-1`, `sles15-1`, `rhel9-1`, and
-bare `1`/`2`/`3` for Windows. `all_host_private_ips` re-keys those as `win-1`,
-`amazon-1`, … alongside `bastion`, `winbastion` and the control node.
+public-IP maps are empty — only the bastion has a public IP.) Every map is keyed
+by host key; `all_host_private_ips` adds `bastion`, `winbastion` and the control
+node. `dc_private_ip` and `domain_controller_ips` give the fixed DC addresses.
 
 `examples/adds` adds one output of its own, `windows_fileshare_unc` — the
-`\\<ip>\data` path of the share `windows-share.yml` publishes on Windows instance
-5.
+`\\<ip>\data` path of the share `windows-share.yml` publishes on the `share` host.
 
 **Ansible control node** — `ansible_control_private_ip`, `ansible_control_instance_id`,
 `ansible_control_security_group_id`, `ansible_control_fqdn`, `ansible_secret_arn`,
@@ -1013,28 +1055,30 @@ A condensed view of each module's variables (root passes these via the wiring in
   `control_repo_branch`, `reconverge_minutes`.
 - **bastion** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`, `subnet_id`,
   `key_name`, `ami_ssm_parameter`, `instance_type`, `root_volume_size`, `kms_key_id`,
-  `iam_instance_profile`, `bastion_allowed_cidrs`, `associate_eip`.
+  `iam_instance_profile`, `bastion_allowed_cidrs`, `associate_eip`,
+  `ssh_source_security_group_ids`.
 - **compute-amazonlinux** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
-  `subnet_ids`, `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
-  `root_volume_size`, `amazon_linux_server_roles`, `ami_ssm_parameter`.
+  `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
+  `root_volume_size`, `hosts`, `ami_ssm_parameter`.
 - **compute-ubuntu** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
-  `subnet_ids`, `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
-  `root_volume_size`, `ubuntu_server_roles`, `ami_ssm_parameter`.
+  `trusted_cidrs`, `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
+  `root_volume_size`, `hosts`, `ami_ssm_parameter`.
 - **compute-sles** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
-  `subnet_ids`, `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
-  `root_volume_size`, `sles15_server_roles`, `sles16_server_roles`,
-  `sles_ami_owners`, `sles15_ami_name_filter`, `sles16_ami_name_filter`,
+  `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
+  `root_volume_size`, `hosts`, `sles_ami_owners`, `sles15_ami_name_filter`, `sles16_ami_name_filter`,
   `sles15_ami_id`, `sles16_ami_id`.
 - **compute-rhel** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
-  `subnet_ids`, `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
-  `root_volume_size`, `aws_region`, `rhel8_server_roles`, `rhel9_server_roles`,
-  `rhel10_server_roles`, `rhel_ami_owners`, `rhel{8,9,10}_ami_name_filter`,
+  `key_name`, `iam_instance_profile`, `kms_key_id`, `instance_type`,
+  `root_volume_size`, `aws_region`, `hosts`, `rhel_ami_owners`, `rhel{8,9,10}_ami_name_filter`,
   `rhel{8,9,10}_ami_id`.
 - **compute-windows** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `vpc_cidr`,
-  `subnet_ids`, `iam_instance_profile`, `bastion_security_group_id`,
-  `control_security_group_id`, `kms_key_id`, `instance_type`, `root_volume_size`,
-  `windows_server_roles`, `windows_ami_ssm_parameter`, `windows_admin_username`,
-  `windows_admin_password`.
+  `iam_instance_profile`, `kms_key_id`, `instance_type`, `root_volume_size`,
+  `hosts`, `windows_ami_ssm_parameter`, `windows_admin_username`,
+  `windows_admin_password`, `ad_domain_name`, `ad_netbios_name`.
+- **bastion-windows** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `subnet_id`,
+  `ami_ssm_parameter`, `instance_type`, `root_volume_size`, `kms_key_id`,
+  `iam_instance_profile`, `admin_username`, `admin_password`, `bastion_allowed_cidrs`,
+  `associate_eip`, `bootstrap_winrm`, `winrm_source_security_group_ids`.
 - **dns** — `name_prefix`, `suffix`, `tags`, `vpc_id`, `zone_name`, `instance_records`,
   `record_ttl`.
 
@@ -1048,9 +1092,9 @@ A condensed view of each module's variables (root passes these via the wiring in
 | Retag everything | `tags`, `owner`, `project`, `cost_center` |
 | Change network size/layout | `vpc_cidr`, `*_subnet_cidrs`, `availability_zones` |
 | Cheaper non-prod networking | `single_nat_gateway = true` |
-| Add/remove servers + assign roles | `amazon_linux_server_roles`, `ubuntu_server_roles`, `windows_server_roles` (list entry per server) |
+| Add/remove servers + assign roles | `linux_hosts`, `windows_hosts` (one entry per server, keyed by its name) |
 | Resize servers / pick AMIs | `amazon_linux_instance_type`, `ubuntu_instance_type`, `sles_instance_type`, `rhel_instance_type`, `windows_instance_type`, `*_ami_ssm_parameter` |
-| Spread servers over more AZs | `availability_zones` (round-robin follows automatically; `az_count` is **not** a root input here — the compute modules derive it as `length(subnet_ids)`) |
+| Spread servers over more AZs | `availability_zones`, then a host's `zone` (unset: a stable hash of the key picks the AZ) |
 | Lock down / open SSH source | `bastion_allowed_cidrs` |
 | Disable the Ansible control node | `enable_ansible_control = false` |
 | Ansible automation (clone + timers) | `control_repo_url`, `control_repo_branch`, `reconverge_minutes` |
@@ -1074,12 +1118,12 @@ deployed. If you expected an app and got silence, this is why.
 **Section 6b of that tfvars example** carries two ready-made, commented-out role
 lists. Uncomment one and comment out the active lines in section 6:
 
-| Recipe | Lists | Result |
+| Recipe | Hosts | Result |
 |---|---|---|
-| A — Service Desk | `ubuntu_server_roles = ["web", "middleware", "db", "client"]`, every other family off | The three-tier app from `examples/web-app`. Also set `servicedesk_db_password` (section 11) or `sdapp` silently falls back to the MySQL root password |
-| B — ZMS microservices | `ubuntu = ["web"]`, `amazon = ["web","db"]`, `sles15 = ["web","db"]`, `rhel9 = ["web","db"]` | The four-distro lab: every service crosses a distro boundary to reach its database. Cannot run on fewer distros — disable one and the services crossing it skip |
+| A — Service Desk | four `ubuntu` hosts: `web`, `middleware`, `db`, `client`; no Windows hosts | The three-tier app from `examples/web-app`. Also set `servicedesk_db_password` (in `secrets.auto.tfvars`) or `sdapp` silently falls back to the MySQL root password |
+| B — ZMS microservices | `ubuntu` web; `amazon` web + db; `sles` 15 web + db; `rhel` 9 web + db | The four-distro lab: every service crosses a distro boundary to reach its database. Cannot run on fewer distros — leave one out and the services crossing it skip |
 
-Both recipes turn Windows off, but `windows_admin_password` is still required: it
+Neither recipe has Windows hosts, but `windows_admin_password` is still required: it
 has no default, and Terraform validates variables whether or not anything
 consumes them.
 

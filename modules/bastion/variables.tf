@@ -80,3 +80,9 @@ variable "associate_eip" {
   type        = bool
   default     = true
 }
+
+variable "ssh_source_security_group_ids" {
+  description = "Security groups allowed to SSH to the bastion in addition to bastion_allowed_cidrs (the Ansible control node's, for the flow tests). Empty: none."
+  type        = list(string)
+  default     = []
+}

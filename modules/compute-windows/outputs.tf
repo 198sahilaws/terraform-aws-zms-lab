@@ -1,15 +1,15 @@
 output "instance_ids" {
-  description = "Map of logical name => Windows instance ID."
+  description = "Map of host key => Windows instance ID."
   value       = { for k, i in aws_instance.windows : k => i.id }
 }
 
 output "private_ips" {
-  description = "Map of logical name => private IP."
+  description = "Map of host key => private IP."
   value       = { for k, i in aws_instance.windows : k => i.private_ip }
 }
 
 output "public_ips" {
-  description = "Map of logical name => public IP (empty for these private hosts; present only if launched with a public IP)."
+  description = "Map of host key => public IP (empty for these private hosts; present only if launched with a public IP)."
   value       = { for k, i in aws_instance.windows : k => i.public_ip }
 }
 
@@ -19,8 +19,8 @@ output "security_group_id" {
 }
 
 output "dns_records" {
-  description = "Map of hostname => private IP for DNS registration (hostnames prefixed with win-)."
-  value       = { for k, i in aws_instance.windows : "win-${k}" => i.private_ip }
+  description = "Map of host key => private IP for DNS registration. modules/estate keeps host keys unique across every compute module."
+  value       = { for k, i in aws_instance.windows : k => i.private_ip }
 }
 
 output "instances_detail" {

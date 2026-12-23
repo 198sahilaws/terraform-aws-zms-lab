@@ -62,7 +62,7 @@ output "environment_cidrs" {
 }
 
 output "environment_subnet_ids" {
-  description = "Map of environment name => subnet IDs IN TIER ORDER (the order of var.tiers). The ordering is the contract that makes subnet_ids[idx % count] in the compute module place role N into tier N's subnet, so do not sort or filter this on the way through."
+  description = "Map of environment name => subnet IDs IN TIER ORDER (the order of var.tiers). modules/estate-ringfenced indexes it by the tier's position in var.tiers to give each tier host its own subnet, so do not sort or filter this on the way through."
   value = {
     for e in var.environments : e.name => [
       for t in var.tiers : aws_subnet.ring["${e.name}-${t}"].id

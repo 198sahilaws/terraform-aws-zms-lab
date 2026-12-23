@@ -18,18 +18,18 @@ output "windows_bastion_public_ip" {
 }
 
 output "windows_instance_ids" {
-  description = "Map of logical name (1=dc, 2=adc, 3=rodc, 4=client, 5=fileshare) => instance ID."
+  description = "Map of host key (dc, adc, rodc, client, share) => instance ID."
   value       = module.estate.windows_instance_ids
 }
 
 output "windows_private_ips" {
-  description = "Map of logical name (1=dc, 2=adc, 3=rodc, 4=client, 5=fileshare) => private IP. Instance 1 is the forest-root DC and is what domain-joined hosts use as their DNS server."
+  description = "Map of host key (dc, adc, rodc, client, share) => private IP. dc is the forest-root DC (fixed .10) and is what domain-joined hosts use as their DNS server."
   value       = module.estate.windows_private_ips
 }
 
 output "windows_fileshare_unc" {
-  description = "UNC path of the SMB share published by playbooks/windows-share.yml on Windows instance 5, assuming that play's default share_name=data. Uses the IP rather than the hostname because the Route 53 private zone is not the AD DNS. Keyed on POSITION, not on the role value: it returns the fifth Windows server whatever its role, and null when there is no fifth entry in windows_server_roles."
-  value       = try("\\\\${module.estate.windows_private_ips["5"]}\\data", null)
+  description = "UNC path of the SMB share published by playbooks/windows-share.yml on the share host, assuming that play's default share_name=data. Uses the IP rather than the hostname because the Route 53 private zone is not the AD DNS."
+  value       = try("\\\\${module.estate.windows_private_ips["share"]}\\data", null)
 }
 
 output "all_host_private_ips" {
@@ -91,4 +91,14 @@ output "verify_control_node" {
     "# 2. Read the report (expect PASS on the last line):",
     "aws ssm get-command-invocation --region ${var.aws_region} --instance-id ${module.estate.ansible_control_instance_id} --command-id <CommandId> --query StandardOutputContent --output text",
   ])
+}
+
+output "dc_private_ip" {
+  description = "Fixed private IP of the forest-root DC (.10 of its subnet). Every domain member uses it for DNS."
+  value       = module.estate.dc_private_ip
+}
+
+output "domain_controller_ips" {
+  description = "Fixed private IPs of dc, adc and rodc."
+  value       = module.estate.domain_controller_ips
 }

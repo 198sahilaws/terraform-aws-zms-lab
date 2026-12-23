@@ -1,5 +1,31 @@
 locals {
   sfx = var.suffix == "" ? "" : "-${var.suffix}"
+
+  # Appended to the first-boot script when bootstrap_winrm is true. Empty when
+  # false, which renders the script byte-for-byte as it was before WinRM
+  # support existed. (Kept out of the user_data heredoc: a %{ if } directive
+  # inside an indented heredoc defeats its indentation stripping.)
+  winrm_block  = var.bootstrap_winrm ? "\n${trimsuffix(local.winrm_script, "\n")}" : ""
+  winrm_script = <<-POWERSHELL
+    # WinRM over HTTPS (5986), NTLM, as on the Windows workloads. Local accounts
+    # need LocalAccountTokenFilterPolicy for remote admin over NTLM.
+    try {
+      New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' `
+        -Name 'LocalAccountTokenFilterPolicy' -Value 1 -PropertyType DWord -Force | Out-Null
+      Enable-PSRemoting -Force -SkipNetworkProfileCheck
+      Set-Service -Name WinRM -StartupType Automatic
+      $cert = New-SelfSignedCertificate -DnsName $env:COMPUTERNAME -CertStoreLocation Cert:\LocalMachine\My
+      Get-ChildItem WSMan:\localhost\Listener | Where-Object { $_.Keys -contains "Transport=HTTPS" } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+      New-Item -Path WSMan:\localhost\Listener -Transport HTTPS -Address * -CertificateThumbPrint $cert.Thumbprint -Force
+      Set-Item -Path WSMan:\localhost\Service\Auth\Negotiate -Value $true
+      Set-Item -Path WSMan:\localhost\Service\AllowUnencrypted -Value $false
+      New-NetFirewallRule -DisplayName "WinRM HTTPS 5986" -Direction Inbound -LocalPort 5986 -Protocol TCP -Action Allow -ErrorAction SilentlyContinue
+      Restart-Service WinRM
+      Write-Output "WinRM HTTPS listener ready"
+    } catch {
+      Write-Output "ERROR configuring WinRM: $($_.Exception.Message)"
+    }
+  POWERSHELL
 }
 
 # Resolve the Windows bastion AMI region-agnostically from an SSM public parameter.
@@ -20,6 +46,20 @@ resource "aws_security_group" "bastion" {
     to_port     = 3389
     protocol    = "tcp"
     cidr_blocks = var.bastion_allowed_cidrs
+  }
+
+  # WinRM from the Ansible control node only, for the flow tests
+  # (playbooks/flow-bastion.yml runs F5/F6/N6 FROM this host). Same rule as the
+  # Azure lab's "Ansible -> Bastion 5986".
+  dynamic "ingress" {
+    for_each = var.bootstrap_winrm && length(var.winrm_source_security_group_ids) > 0 ? [1] : []
+    content {
+      description     = "WinRM HTTPS from the Ansible control node (flow tests)"
+      from_port       = 5986
+      to_port         = 5986
+      protocol        = "tcp"
+      security_groups = var.winrm_source_security_group_ids
+    }
   }
 
   egress {
@@ -55,9 +95,16 @@ resource "aws_instance" "bastion" {
     tags        = merge(var.tags, { Name = "${var.name_prefix}-winbastion-root${local.sfx}" })
   }
 
-  # First-boot: ensure the SSM agent runs, set the local admin account, and make
-  # sure RDP is enabled. No WinRM listener — this host is for human RDP only and
-  # is deliberately NOT managed by Ansible.
+  # First-boot: ensure the SSM agent runs, set the local admin account, make
+  # sure RDP is enabled and, with bootstrap_winrm (default true, as in the Azure
+  # lab), stand up a WinRM HTTPS listener on 5986. Ansible never CONFIGURES this
+  # host (OS=bastion keeps it out of os_windows and every role_* group); the
+  # listener exists only so playbooks/flow-bastion.yml can originate the F5/F6
+  # flows from the bastion. Changing bootstrap_winrm changes user_data, which
+  # AWS applies by stopping and starting the bastion (no replacement); the
+  # script runs at first boot only (<persist>false</persist>), so an existing
+  # bastion gets the listener when it is rebuilt or by running the same lines
+  # by hand.
   #
   # Single-quoted PowerShell literals, as in compute-windows: inside double
   # quotes PowerShell expands $name, so a password such as "P@ss$word1" became
@@ -89,13 +136,14 @@ resource "aws_instance" "bastion" {
       Write-Output "ERROR configuring local admin account: $($_.Exception.Message)"
     }
     Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name 'fDenyTSConnections' -Value 0
-    Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+    Enable-NetFirewallRule -DisplayGroup "Remote Desktop"${local.winrm_block}
     </powershell>
     <persist>false</persist>
   POWERSHELL
 
   # Role=bastion and OS=bastion (NOT os=windows) so the Ansible aws_ec2 inventory
-  # never places this host in os_windows / role_* and never targets it.
+  # never places this host in os_windows / role_* and no configuration play
+  # targets it; only the flow tests reach it, through group os_bastion.
   tags = merge(var.tags, {
     Name = "${var.name_prefix}-winbastion${local.sfx}"
     Role = "bastion"

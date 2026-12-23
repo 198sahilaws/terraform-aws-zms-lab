@@ -25,11 +25,6 @@ variable "vpc_cidr" {
   type        = string
 }
 
-variable "subnet_ids" {
-  description = "Private EC2 subnet IDs, one per AZ. Servers are round-robined across these (i.e. across AZs)."
-  type        = list(string)
-}
-
 variable "key_name" {
   description = "EC2 key pair name for SSH access (the shared generated key)."
   type        = string
@@ -66,33 +61,42 @@ variable "root_volume_size" {
 # per server. This lets you run SLES 15 only, SLES 16 only, or both, without
 # extra enable flags.
 
-variable "sles15_server_roles" {
-  description = "One entry per SLES 15 server. Empty = do not deploy SLES 15; otherwise 1-10 entries. Allowed roles: db, web, middleware, fileshare, client."
-  type        = list(string)
-  default     = []
+variable "hosts" {
+  description = <<-EOT
+    SLES hosts keyed by a stable host key, as in the Azure lab (decision 6).
+    The key is the instance's Terraform identity, its Name tag
+    ("<name_prefix>-<key><suffix>") and its DNS record, so adding, removing or
+    reordering one host never touches another. modules/estate resolves each
+    host's subnet, size and fixed IP before calling this module.
+
+      role          : Role tag -> role_<value> Ansible group
+      subnet_id     : subnet to launch into
+      os_version    : 15 | 16 (required) -> OSVersion tag and which AMI pool
+      instance_type : optional; null uses var.instance_type
+      private_ip    : optional fixed private IP; null lets AWS assign one
+      tags          : optional extra tags (the contract tags always win)
+  EOT
+  type = map(object({
+    role          = string
+    subnet_id     = string
+    os_version    = string
+    instance_type = optional(string)
+    private_ip    = optional(string)
+    tags          = optional(map(string), {})
+  }))
+  default = {}
 
   validation {
-    condition     = length(var.sles15_server_roles) == 0 || (length(var.sles15_server_roles) >= 1 && length(var.sles15_server_roles) <= 10)
-    error_message = "sles15_server_roles must contain at most 10 entries (empty = not deployed)."
+    condition     = alltrue([for k, _ in var.hosts : can(regex("^[a-z][a-z0-9-]{0,22}$", k))])
+    error_message = "Host keys must be 1-23 characters: lowercase letters, digits, hyphens, starting with a letter."
   }
   validation {
-    condition     = alltrue([for r in var.sles15_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
-    error_message = "Allowed SLES roles are: db, web, middleware, fileshare, client."
-  }
-}
-
-variable "sles16_server_roles" {
-  description = "One entry per SLES 16 server. Empty = do not deploy SLES 16; otherwise 1-10 entries. Allowed roles: db, web, middleware, fileshare, client."
-  type        = list(string)
-  default     = []
-
-  validation {
-    condition     = length(var.sles16_server_roles) == 0 || (length(var.sles16_server_roles) >= 1 && length(var.sles16_server_roles) <= 10)
-    error_message = "sles16_server_roles must contain at most 10 entries (empty = not deployed)."
+    condition     = alltrue([for h in values(var.hosts) : contains(["db", "web", "middleware", "fileshare", "client"], h.role)])
+    error_message = "Allowed Linux roles are: db, web, middleware, fileshare, client."
   }
   validation {
-    condition     = alltrue([for r in var.sles16_server_roles : contains(["db", "web", "middleware", "fileshare", "client"], r)])
-    error_message = "Allowed SLES roles are: db, web, middleware, fileshare, client."
+    condition     = alltrue([for h in values(var.hosts) : contains(["15", "16"], h.os_version)])
+    error_message = "SLES os_version must be one of 15, 16."
   }
 }
 

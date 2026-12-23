@@ -4,15 +4,15 @@
 #
 # A fixed three-tier Ubuntu estate:
 #
-#   ubuntu-1  Role=web         Apache       (playbooks/ubuntu-apache2.yml)
-#                              Service Desk frontend + reverse proxy, :8090
-#                              (playbooks/servicedesk-web.yml)
-#   ubuntu-2  Role=db          Oracle MySQL (playbooks/ubuntu-mysql.yml)
-#                              Service Desk schema  (playbooks/servicedesk-db.yml)
-#   ubuntu-3  Role=client      client tools (playbooks/linux-client.yml)
-#                              sd-traffic timer (playbooks/servicedesk-client.yml)
-#   ubuntu-4  Role=middleware  Service Desk business logic, :8091
-#                              (playbooks/servicedesk-middleware.yml)
+#   web         Role=web         Apache       (playbooks/ubuntu-apache2.yml)
+#                                Service Desk frontend + reverse proxy, :8090
+#                                (playbooks/servicedesk-web.yml)
+#   db          Role=db          Oracle MySQL (playbooks/ubuntu-mysql.yml)
+#                                Service Desk schema  (playbooks/servicedesk-db.yml)
+#   client      Role=client      client tools (playbooks/linux-client.yml)
+#                                sd-traffic timer (playbooks/servicedesk-client.yml)
+#   middleware  Role=middleware  Service Desk business logic, :8091
+#                                (playbooks/servicedesk-middleware.yml)
 #   bastion                    Ubuntu, SSH from bastion_allowed_cidrs
 #   ansible-control            private, management subnet
 #
@@ -21,12 +21,12 @@
 # web host talks to it over HTTP and has no route to MySQL of its own.
 #
 # WHAT IS FIXED HERE AND WHY
-#   * ubuntu_server_roles is hardcoded. That list IS the machine count and the
-#     Role tag, and the Role tag is what selects the Ansible playbook that
-#     targets each host. Changing it changes the deployment's identity, so if
-#     you need a different shape use ../custom instead of editing this.
-#   * Every non-Ubuntu compute pool is off, so no SLES/RHEL/Amazon/Windows hosts
-#     and no AD forest.
+#   * linux_hosts is hardcoded, with the same host keys as the Azure lab's
+#     web-app example. That map IS the machine count and the Role tag, and the
+#     Role tag is what selects the Ansible playbook that targets each host.
+#     Changing it changes the deployment's identity, so if you need a different
+#     shape use ../custom instead of editing this.
+#   * No other distro and no Windows hosts, so no AD forest.
 #   * The Windows bastion is off; the Ubuntu (SSH) bastion is on.
 #
 # NOTE ON THE DB HOST: playbooks/ubuntu-mysql.yml installs ORACLE MySQL, not
@@ -44,6 +44,13 @@ module "naming" {
   tags        = var.tags
 }
 
+# The AZ the old list layout gave list position i: (i % AZ count) + 1. The
+# estate uses the first two AZs unless availability_zones is set.
+locals {
+  az_count         = length(var.availability_zones) > 0 ? length(var.availability_zones) : 2
+  zone_by_position = [for i in range(4) : tostring(i % local.az_count + 1)]
+}
+
 module "estate" {
   source = "../../modules/estate"
 
@@ -53,35 +60,19 @@ module "estate" {
   # ---------------------------------------------------------------------------
   # FIXED — this deployment's identity. Do not parameterise these.
   # ---------------------------------------------------------------------------
-  enable_ubuntu_compute = true
-
-  # APPEND-ONLY. The for_each key in modules/compute-ubuntu is the list INDEX
-  # (tostring(idx + 1)) and the subnet is subnet_ids[idx % az_count], so
-  # inserting or reordering an entry changes both the instance name and the
-  # subnet of every host after it - which forces EC2 replacement of hosts you
-  # did not intend to touch. "middleware" is therefore 4th, not 3rd, even
-  # though it sits between web and db logically.
-  ubuntu_server_roles = ["web", "db", "client", "middleware"]
-
-  enable_amazon_linux_compute = false
-  enable_sles_compute         = false
-  enable_rhel_compute         = false
-  enable_windows_compute      = false
+  # Named hosts, keyed as in the Azure lab. zone reproduces where the old list
+  # layout (["web", "db", "client", "middleware"], round-robin by position) put
+  # each host, so moving to named hosts moves no instance between AZs.
+  linux_hosts = {
+    web        = { distro = "ubuntu", role = "web", zone = local.zone_by_position[0] }
+    db         = { distro = "ubuntu", role = "db", zone = local.zone_by_position[1] }
+    client     = { distro = "ubuntu", role = "client", zone = local.zone_by_position[2] }
+    middleware = { distro = "ubuntu", role = "middleware", zone = local.zone_by_position[3] }
+  }
 
   enable_linux_bastion   = true
   enable_windows_bastion = false
   enable_ansible_control = true
-
-  # Role lists for the disabled pools. The estate module still validates them,
-  # so they are set empty rather than left at their non-empty defaults - an
-  # empty list makes it unambiguous that nothing is deployed from that pool.
-  amazon_linux_server_roles = []
-  sles15_server_roles       = []
-  sles16_server_roles       = []
-  rhel8_server_roles        = []
-  rhel9_server_roles        = []
-  rhel10_server_roles       = []
-  windows_server_roles      = []
 
   # No Windows hosts and no Windows bastion, so nothing consumes these. They are
   # still written into the consolidated Ansible secret (as empty strings), which
@@ -117,4 +108,32 @@ module "estate" {
   mysql_root_password     = var.mysql_root_password
   servicedesk_db_password = var.servicedesk_db_password
   samba_password          = var.samba_password
+}
+
+# ---------------------------------------------------------------------------
+# Host keys: list position -> name (Batch 3, #23)
+# ---------------------------------------------------------------------------
+# The Ubuntu hosts used to be keyed by list position ("1".."4"). These blocks
+# tell Terraform that the existing instances ARE the named hosts, so the switch
+# renames them in state instead of destroying and recreating them. With no
+# other change pending, `terraform plan` shows four "has moved to" lines and
+# the Name tags and DNS records updating, and nothing replaced. Harmless on an
+# estate built after the switch (Terraform ignores a moved block whose old
+# address is not in state); safe to delete once every estate built from this
+# example has been applied once.
+moved {
+  from = module.estate.module.compute_ubuntu[0].aws_instance.ubuntu["1"]
+  to   = module.estate.module.compute_ubuntu[0].aws_instance.ubuntu["web"]
+}
+moved {
+  from = module.estate.module.compute_ubuntu[0].aws_instance.ubuntu["2"]
+  to   = module.estate.module.compute_ubuntu[0].aws_instance.ubuntu["db"]
+}
+moved {
+  from = module.estate.module.compute_ubuntu[0].aws_instance.ubuntu["3"]
+  to   = module.estate.module.compute_ubuntu[0].aws_instance.ubuntu["client"]
+}
+moved {
+  from = module.estate.module.compute_ubuntu[0].aws_instance.ubuntu["4"]
+  to   = module.estate.module.compute_ubuntu[0].aws_instance.ubuntu["middleware"]
 }
