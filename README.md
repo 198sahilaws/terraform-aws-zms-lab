@@ -513,8 +513,11 @@ fails. Push the change with the old password still working:
    **old** password as the connection password, domain controllers first. The
    exact commands are in the Ansible repo's README, "Changing the Windows admin
    password".
-3. The Windows bastion (`OS=bastion`) is outside the Ansible inventory: change
-   its password by hand over RDP, or replace it so first boot reads the secret.
+3. The Windows bastion is in the inventory as `os_bastion`, not `os_windows`,
+   so the reset playbook does not reach it. Change its password by hand over
+   RDP, or replace it so first boot reads the secret. Until then
+   `flow-bastion.yml`, which logs in with the secret's (new) password, is
+   rejected there.
 
 A host rebuilt after step 1 (`-replace`, or a new host) picks up the new
 password at first boot and needs nothing else.

@@ -196,6 +196,17 @@ variable "dsrm_password" {
   description = "AD DS Directory Services Restore Mode (safe-mode) password, used by windows-adds.yml, windows-adc.yml and windows-rodc.yml. REQUIRED for this deployment — promotion fails without it."
   type        = string
   sensitive   = true
+
+  # The DCs enforce the default domain password policy on it. Checked here so a
+  # weak or empty value fails the plan instead of the forest promotion. Same
+  # rule as examples/web-app-adds.
+  validation {
+    condition = (
+      length(var.dsrm_password) >= 8 &&
+      length([for re in ["[a-z]", "[A-Z]", "[0-9]", "[\\W_]"] : re if can(regex(re, var.dsrm_password))]) >= 3
+    )
+    error_message = "dsrm_password must be at least 8 characters with 3 of: lowercase, uppercase, digit, symbol (the Windows domain password policy)."
+  }
 }
 
 variable "domain_join_username" {

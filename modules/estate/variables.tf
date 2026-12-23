@@ -381,6 +381,13 @@ variable "dc_ip_host_numbers" {
     condition     = alltrue([for n in values(var.dc_ip_host_numbers) : n >= 8 && n <= 247 && floor(n) == n])
     error_message = "dc_ip_host_numbers must be whole numbers from 8 to 247."
   }
+  validation {
+    # Two roles on one number put two DCs on the same address whenever they
+    # land in the same subnet, and EC2 only refuses that at apply, after the
+    # first DC exists. Distinct numbers also keep a later zone change safe.
+    condition     = length(distinct(values(var.dc_ip_host_numbers))) == length(var.dc_ip_host_numbers)
+    error_message = "dc_ip_host_numbers must give each role a different number."
+  }
 }
 
 #############################
