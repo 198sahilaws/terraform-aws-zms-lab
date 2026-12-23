@@ -128,8 +128,32 @@ write_files:
       # boot. Lock::Timeout makes apt wait instead of failing outright.
       APT="apt-get -o DPkg::Lock::Timeout=300"
       export DEBIAN_FRONTEND=noninteractive
-      $APT update -y || true
-      $APT install -y git python3-pip python3-boto3 software-properties-common || true
+
+      # WAIT FOR EGRESS before installing anything. This node can boot before
+      # its private route to the NAT gateway works: on 2026-12-23 the first
+      # `apt-get update` timed out against every mirror, `|| true` hid it, the
+      # install line then failed (python3-pip "has no installation candidate"),
+      # and since everything later succeeded the bootstrap disabled its retry
+      # timer with pip and the pinned boto3 permanently missing.
+      # --error-on=any: a plain `apt-get update` exits 0 when mirrors time out
+      # (apt counts that as a transient error and keeps the AMI's old lists),
+      # so only this flag makes the loop see the outage. Ten tries, each request
+      # capped at 20s (a timed-out mirror otherwise holds a try for minutes), so
+      # this stays well inside the unit's 30-minute TimeoutStartSec; after that,
+      # exit 1 and the retry timer runs the whole script again.
+      apt_ok=0
+      for attempt in $(seq 1 10); do
+        if $APT update -y --error-on=any -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20; then
+          apt_ok=1; break
+        fi
+        echo "apt-get update failed (attempt $attempt/10) - no egress yet? retrying in 15s"
+        sleep 15
+      done
+      if [ "$apt_ok" -ne 1 ]; then
+        echo "apt repositories still unreachable - will retry."
+        exit 1
+      fi
+      $APT install -y git python3-pip python3-boto3 software-properties-common || exit 1
 
       # boto3/botocore new enough for amazon.aws. 11.4.0 asks for >= 1.35.0
       # (MINIMUM_BOTO3_VERSION in its module_utils/botocore.py); Ubuntu 24.04's
@@ -151,12 +175,15 @@ write_files:
       # dependencies. To move it, change all three, from one `pip install
       # boto3==<new>` resolution.
       #
-      # Best effort on purpose: the apt copy still works (with the warning), so a
-      # PyPI hiccup must not hold up the bootstrap's retry loop.
+      # REQUIRED, not best effort. It was best effort until 2026-12-23, when one
+      # failed first boot left it missing for good: the rest of the bootstrap
+      # succeeded and turned the retry timer off. A failure now exits 1, so the
+      # timer tries again in a few minutes, the same as the Galaxy step below.
       python3 -m pip install --break-system-packages --no-cache-dir \
           --ignore-installed --no-deps \
-          'boto3==1.45.7' 'botocore==1.45.7' 's3transfer==0.19.5' \
-        || echo "WARNING: pip could not install boto3/botocore 1.45.7; amazon.aws will warn on every run."
+          'boto3==1.45.7' 'botocore==1.45.7' 's3transfer==0.19.5' || exit 1
+      python3 -c 'import boto3, botocore; assert boto3.__version__ == "1.45.7" and botocore.__version__ == "1.45.7", (boto3.__version__, botocore.__version__)' \
+        || { echo "pinned boto3/botocore 1.45.7 not active - will retry."; exit 1; }
 
       # ansible-core from the PPA (Ubuntu's archive version lags badly).
       if ! command -v ansible-playbook >/dev/null 2>&1; then
