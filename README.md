@@ -596,6 +596,26 @@ db, and their data, are untouched.
   `interface_endpoints`), guarded by an endpoint SG allowing 443 from the VPC CIDR, with
   private DNS enabled. **S3 gateway endpoint** controlled by `enable_s3_gateway_endpoint`.
 
+**`enable_nat_gateway = false` leaves the estate unable to build itself.** The
+endpoints above cover Session Manager only. Everything else the hosts fetch at
+first boot or converge goes out through NAT:
+
+- **Windows hosts** read the admin password from Secrets Manager at first boot,
+  and there is no `secretsmanager` endpoint by default. The script retries for
+  five minutes, then gives up: the admin account is never created and WinRM
+  rejects Ansible. First boot never runs again, so adding NAT afterwards does
+  not fix those hosts; replace them (`terraform apply -replace=...`) once NAT is
+  back.
+- **The Ansible control node** installs apt packages, the Ansible PPA, pip
+  packages and Galaxy collections, and clones the control repo. Its bootstrap
+  retries every few minutes, so it recovers by itself once NAT exists.
+- **Linux hosts** install packages from their distro repositories during
+  converge, so those plays fail until NAT exists.
+
+Turn NAT off only for a network-only test. Adding `secretsmanager` to
+`interface_endpoints` fixes the Windows first boot alone; the other two still
+need the internet.
+
 ---
 
 ## DNS
@@ -1045,7 +1065,7 @@ can pass any of them.
 | `private_eks_subnet_cidrs` | list(string) | `[]` | Override EKS CIDRs. |
 | `management_subnet_cidrs` | list(string) | `[]` | Override management CIDRs. |
 | `map_public_ip_on_launch` | bool | `true` | Public subnet auto-IP. |
-| `enable_nat_gateway` | bool | `true` | Create NAT GWs + private routes. |
+| `enable_nat_gateway` | bool | `true` | Create NAT GWs + private routes. `false` breaks Windows first boot and every package install; see [NAT & endpoints](#nat--endpoints). |
 | `single_nat_gateway` | bool | `false` | One shared NAT instead of per-AZ (every example sets `true`). |
 | `extra_subnets` | map(object) | `{}` | Private subnets beyond the tiers, `{ name = { offset = n } }` or `{ cidrs = [...] }`; see [Extra subnets](#extra-subnets). |
 | `windows_subnet` | string | `private-app` | Subnet of every Windows host (a tier or `extra_subnets` name). |

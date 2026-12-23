@@ -131,6 +131,33 @@ write_files:
       $APT update -y || true
       $APT install -y git python3-pip python3-boto3 software-properties-common || true
 
+      # boto3/botocore new enough for amazon.aws. 11.4.0 asks for >= 1.35.0
+      # (MINIMUM_BOTO3_VERSION in its module_utils/botocore.py); Ubuntu 24.04's
+      # python3-boto3 is 1.34.46, so every inventory refresh and secret lookup
+      # printed "not supported or tested".
+      #
+      # Installed BESIDE the apt copy, never over it. A plain `pip install` as
+      # root uninstalls the dpkg-owned files in /usr/lib/python3/dist-packages
+      # (tested on 24.04), leaving dpkg recording files that are gone. With
+      # --ignore-installed --no-deps pip writes only these three packages into
+      # /usr/local/lib/python3.12/dist-packages, which /usr/bin/python3 (the
+      # PPA's ansible) searches first, and touches nothing apt owns. Their other
+      # dependencies (jmespath, python-dateutil, urllib3) stay the apt copies;
+      # cloud-init itself imports urllib3, so pip must not shadow that one.
+      #
+      # EXACT, MATCHED PINS because --no-deps skips the resolver: boto3,
+      # botocore and s3transfer must move together. This trio was installed this
+      # way on a clean 24.04 python3.12 and passed `pip check` against the apt
+      # dependencies. To move it, change all three, from one `pip install
+      # boto3==<new>` resolution.
+      #
+      # Best effort on purpose: the apt copy still works (with the warning), so a
+      # PyPI hiccup must not hold up the bootstrap's retry loop.
+      python3 -m pip install --break-system-packages --no-cache-dir \
+          --ignore-installed --no-deps \
+          'boto3==1.45.7' 'botocore==1.45.7' 's3transfer==0.19.5' \
+        || echo "WARNING: pip could not install boto3/botocore 1.45.7; amazon.aws will warn on every run."
+
       # ansible-core from the PPA (Ubuntu's archive version lags badly).
       if ! command -v ansible-playbook >/dev/null 2>&1; then
         add-apt-repository --yes --update ppa:ansible/ansible || true
