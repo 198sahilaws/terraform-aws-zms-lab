@@ -56,7 +56,7 @@ create_kms_key = true
 # private_key_path = "C:/Users/you/.ssh"
 
 # --- Ansible -----------------------------------------------------------------
-control_repo_url    = "https://github.com/198sahilaws/ZMS-AWS-Ansible-2.git"
+control_repo_url    = "https://github.com/zms-pm-specialist/ansible-aws-zms-lab.git"
 control_repo_branch = "main"
 reconverge_minutes  = 60
 
