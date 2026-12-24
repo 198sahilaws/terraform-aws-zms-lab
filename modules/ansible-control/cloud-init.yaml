@@ -1,5 +1,5 @@
 #cloud-config
-# Control-node bootstrap for the ZMS-AWS-Ansible-2 (push) repo.
+# Control-node bootstrap for the ansible-aws-zms-lab (push) repo.
 #
 # Design note: the previous version did all of this inline in runcmd, which is
 # fire-and-once. If apt was still locked by unattended-upgrades, or the NAT

@@ -236,7 +236,7 @@ root ── naming ──▶ base_name + merged tags (single source of truth)
 │       └── secrets.auto.tfvars.example  # the passwords (copy to secrets.auto.tfvars)
 ├── scripts/
 │   └── verify-control-node.sh  # control-node gate, sent via SSM (output verify_control_node)
-├── control-repo/               # SEPARATE git repo (ZMS-AWS-Ansible-2), gitignored here
+├── control-repo/               # SEPARATE git repo (ansible-aws-zms-lab), gitignored here
 ├── README.md
 └── modules/
     ├── estate/                 # composes everything below into one estate
@@ -1114,7 +1114,7 @@ can pass any of them.
 | `artifact_bucket` | string | `""` | Optional S3 artifact bucket (scoped read). |
 | `enable_ansible_control` | bool | `true` | Create control node, secrets, push paths. |
 | `ansible_control_instance_type` | string | `t3.medium` | Control node size. |
-| `control_repo_url` | string | `…/ZMS-AWS-Ansible-2.git` | Git URL the control node clones for its Ansible config (empty skips it). |
+| `control_repo_url` | string | `…/zms-pm-specialist/ansible-aws-zms-lab.git` | Git URL the control node clones for its Ansible config (empty skips it). |
 | `control_repo_branch` | string | `main` | Branch the control node tracks. |
 | `reconverge_minutes` | number | `60` | Estate converge interval in minutes (15-1440); the node's own refresh runs at half. Changing it rebuilds the control node. |
 | `populate_ansible_secret` | bool | `true` | Write the consolidated secret JSON (SSH key + WinRM account) from Terraform. |

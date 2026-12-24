@@ -572,7 +572,7 @@ variable "ansible_control_instance_type" {
 variable "control_repo_url" {
   description = "Git URL the control node clones for its Ansible push config. Empty skips the clone/reconverge automation."
   type        = string
-  default     = "https://github.com/198sahilaws/ZMS-AWS-Ansible-2.git"
+  default     = "https://github.com/zms-pm-specialist/ansible-aws-zms-lab.git"
 }
 
 variable "control_repo_branch" {

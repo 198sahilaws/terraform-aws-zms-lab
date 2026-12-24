@@ -131,22 +131,17 @@ uses to decide which instances belong to it. If the ring hosts were tagged
 the control node's inventory would come back **empty** and nothing would ever
 converge.
 
-Hence the second tag axis. The cost is that the Ansible repo does not know about
-it yet:
+Hence the second tag axis. The Ansible repo (`ansible-aws-zms-lab`) turns it
+into groups with this entry in `keyed_groups` in `inventory/aws_ec2.yml`:
 
-> **ACTION REQUIRED in `ZMS-AWS-Ansible-2`** — add to `keyed_groups` in
-> `inventory/aws_ec2.yml`:
->
 > ```yaml
-> - key: tags['AppEnv']
+> - key: ec2_tags.AppEnv
 >   prefix: appenv
->   separator: "_"
 > ```
 
-Until that lands, the estate builds, converges and is correctly fenced — but the
-groups `appenv_prod`, `appenv_uat`, `appenv_dev` do not exist, so every play runs
-against every ring at once. With it, `role_web:&appenv_prod` is a single host and
-you can converge one ring in isolation.
+So the groups `appenv_prod`, `appenv_uat` and `appenv_dev` exist,
+`role_web:&appenv_prod` is a single host, and you can converge one ring in
+isolation with `--limit appenv_<ring>`.
 
 ## What is fixed here
 

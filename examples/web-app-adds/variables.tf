@@ -300,7 +300,7 @@ variable "private_key_path" {
 variable "control_repo_url" {
   description = "Git URL the control node clones for its Ansible config. Empty skips the clone/converge automation. Needs the Ansible repo with the Service Desk on os_linux (any distro) and the ADDomain-tag AD plays."
   type        = string
-  default     = "https://github.com/198sahilaws/ZMS-AWS-Ansible-2.git"
+  default     = "https://github.com/zms-pm-specialist/ansible-aws-zms-lab.git"
 }
 
 variable "control_repo_branch" {
